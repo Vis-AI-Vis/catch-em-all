@@ -1,0 +1,63 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Context
+
+University project (JKU, "AI and Visualisation"). See @README.md for the full goal, datasets and model links.
+
+We study out-of-distribution (OOD) misidentifications of a Pokémon classifier (ViT-base, `skshmjn/Pokemon-classifier-gen9-1025`, 1025 classes) on real-world animal photos.
+
+- **Phase I (done, without AI help):** `phase1_analysis_nonAI.ipynb` analysed confidence and entropy to find which visual triggers (background, cartoon style, …) cause high-confidence misidentifications. The written results are in `results.ipynb`. `FG_OOD_Preliminary_Analysis_Reformatted.ipynb` is a teammate's preliminary report on the AM-2k foreground images. Key findings: the model is reliable on Pokémon (~98% accuracy). On animals, confidence is mostly low and entropy high. A small tail of confident mistakes is concentrated in a few pairs (e.g. cattle → Bouffalant, antelope → Sawsbuck). Removing the background barely matters, and cartoonizing lowers entropy slightly.
+- **Phase II (current, with AI help):** `phase2_analysis_AI.ipynb`. Open the black box: trace across layers how a real photo gets pulled into a Pokémon cluster, or how the model stays properly uncertain. Possibly compare against the un-fine-tuned base model `google/vit-base-patch16-224` to see where fine-tuning warps the representation.
+
+## Phase II goals
+
+Build visualisations that explain how the model decides. Candidate methods include, but are not limited to: partial dependence plots, local surrogates (LIME), Shapley values (SHAP), saliency maps, Grad-CAM / attention rollout, nearest neighbours, prototypes and criticisms, and concept-based explanations (Network Dissection). The aim is to give an uninformed user a feel for the model's behaviour, ideally by example, and to combine the methods into **explorable explanations**, i.e. interactive widgets.
+
+Inspiration:
+- https://distill.pub/2017/feature-visualization/
+- https://jku-vds-lab.at/publications/2025_gfn-playground/
+- https://visxai.io
+- https://filwd.substack.com/p/things-you-can-now-ask-an-ai-when
+
+## How to work with me
+
+- Help with code planning and implementation, finding suitable visualisation tools, explaining results clearly, and iterating until I'm satisfied.
+- **Fast iterations:** this is not a critical domain. Prefer lots of exploration and quick feedback over polish.
+- Use **OpenSpec** proposals to plan larger changes.
+- Code and visualisations go in a **Jupyter notebook** (Python, PyTorch, Hugging Face `transformers`, matplotlib/plotly). Reusable logic goes in `src/`.
+- **Document the AI interaction.** At the end, the Phase II team must hand in a report covering code, visualisations, explanations *and* the interaction with the agent. OpenSpec changes record what was planned and built. In addition, at the end of each task, add an entry to `docs/ai-interaction-log.md` covering the request, what you did, and the outcome or decision (follow the format described there). Include dead ends and feedback, not only successes.
+
+## Commands
+
+There is no build, lint or test suite. The environment is the pyenv virtualenv `ai-and-vis` (Python 3.11), with dependencies pinned in `requirements.txt`. Notebooks should use this environment as their kernel. When you add a library, install it into this environment and add it to `requirements.txt`.
+
+```bash
+pyenv activate ai-and-vis
+pip install -r requirements.txt
+
+# Predict all datasets (or load cached predictions) and plot confidence vs. entropy.
+# Must be run from the repo root as a module, because the code imports `src.*`.
+python -m src.pokemon_classifier
+```
+
+Notebooks live in the repo root and import from `src` directly (`from src.pokemon_classifier import load_model, ...`), with `%autoreload 2` enabled.
+
+## Architecture
+
+- `src/pokemon_classifier.py` is the core pipeline. It defines the path constants (`IMAGES_DIR`, `PREDICTIONS_DIR`, `MODELS_DIR`, per-dataset dirs) and `device`. It also has:
+  - `load_model(model_id)`: downloads the weights into `models/` (HF cache dir).
+  - `load_datasets()`
+  - `predict_dataset()`: returns a per-image DataFrame plus the full softmax matrix.
+  - `load_or_predict()`: a disk cache.
+- `src/data.py`: `PokemonDataset` loads any `images/<dataset>/<class>/<file>` folder. The **class is the parent folder name**. With `label2id=None` (OOD animals) all labels are `-1`. `__getitem__` returns `(pixel_values, label_id, idx)`, and `get_paths(idx)` maps back to files.
+- `src/preprocessing.py`: `cartoonize_image` and `create_cartoon_dataset` (OpenCV) build the `AM-2k_bg-removed-cartoonized` dataset with the same folder structure.
+- `src/visualisation.py`: confidence-vs-entropy plots, static (matplotlib) and interactive/filterable (plotly HTML).
+
+### Data and caching
+
+- `images/`, `models/`, `predictions/` and `output/` are **gitignored and local only**. Datasets must be downloaded from the links in the README. Datasets: `pokemon` (in-distribution), `animals` (90 classes), `AM-2k-original`, `AM-2k-bg-removed` (the same 2000 photos cut out onto white using the AM-2k masks), and `AM-2k_bg-removed-cartoonized`.
+- `load_or_predict` caches by **dataset name only**: `predictions/{name}_predictions.csv` (columns: `image_path, true_label_id, true_label, predicted_label_id, predicted_label, confidence, entropy, entropy_norm`) and `predictions/{name}_confidences.npy` (shape `(N, 1025)`; row order matches the CSV). To recompute, delete both files. If you predict with a different model, e.g. the ViT base model in Phase II, use a different dataset `name` or cache path, otherwise it silently loads the fine-tuned model's results.
+- `predictions/predictions.csv` and `predictions/confidences.npy` are legacy files from before per-dataset caching (relative paths, no entropy columns).
+- The "confident" threshold used throughout Phase I is **confidence > 0.70**. Entropy is reported normalised by `log(1025)`.
