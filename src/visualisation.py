@@ -248,3 +248,39 @@ def visualise_confidence_vs_entropy_interactive(dfs, filterable=(), save_path=No
         fig.write_html(save_path, include_plotlyjs="cdn")
     fig.show()
     return fig
+
+
+def show_image_grid(paths, titles=None, ncols=6, thumb_size=2.2, suptitle=None, save_path=None):
+    """
+    Thumbnails of images in a grid, each with an optional (multi-line) title.
+
+    paths: image files; titles: one string per image (e.g. "cattle -> Bouffalant\\n0.93")
+    """
+    from PIL import Image
+
+    paths = list(paths)
+    if not paths:
+        print("No images to show")
+        return
+    titles = list(titles) if titles is not None else [""] * len(paths)
+    ncols = min(ncols, len(paths))
+    nrows = -(-len(paths) // ncols)  # ceiling division
+    fig, axes = plt.subplots(
+        nrows,
+        ncols,
+        figsize=(ncols * thumb_size, nrows * (thumb_size + 0.5)),
+        squeeze=False,
+    )
+    for ax in axes.flat:
+        ax.axis("off")
+    for ax, path, title in zip(axes.flat, paths, titles):
+        with Image.open(path) as img:
+            img.thumbnail((256, 256))
+            ax.imshow(img.convert("RGB"))
+        ax.set_title(title, fontsize=8, color=INK)
+    if suptitle:
+        fig.suptitle(suptitle, color=INK)
+    fig.tight_layout()
+    if save_path is not None:
+        fig.savefig(save_path, dpi=120)
+    plt.show()
