@@ -1,0 +1,8 @@
+{
+  "model": "skshmjn/Pokemon-classifier-gen9-1025",
+  "model_slug": "skshmjn__Pokemon-classifier-gen9-1025",
+  "pokemon_dataset": "hlrhegemony/pokemon-image-dataset",
+  "n_pokemon_images": 2503,
+  "layers": 12,
+  "created": "2026-11-28"
+}

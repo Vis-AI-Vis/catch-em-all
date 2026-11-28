@@ -12,6 +12,7 @@ All functions return plain data (no plotting).
 """
 
 import re
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
@@ -113,24 +114,81 @@ def pokemon_embeddings(model, image_processor, layer=FINAL_LAYER, batch_size=64,
     return np.load(emb_path), index, False
 
 
-# --- Nearest neighbours ------------------------------------------------------------
-
-
 def _normalize(x):
     return x / np.linalg.norm(x, axis=-1, keepdims=True).clip(1e-12)
 
 
-def neighbours(model, image_processor, image, k=5, layer=FINAL_LAYER, exclude_path=None, device="cpu"):
+# --- Pokémon bank: representations + images, held in memory ------------------------
+
+
+class PokemonBank:
+    """
+    The Pokémon dataset as needed for example-based explanations, held in memory:
+    normalized CLS embeddings per layer (float16), an index (image_path, label) and a
+    bounded cache of patch tokens for "this looks like that".
+
+    image_path values are either repo-relative (local images/pokemon) or absolute (e.g. a
+    kagglehub download); both work with REPO_ROOT / image_path.
+    """
+
+    def __init__(self, embeddings, index, patch_cache_size=500):
+        self.embeddings = {L: _normalize(np.asarray(e, dtype=np.float32)).astype(np.float16) for L, e in embeddings.items()}
+        self.index = index.reset_index(drop=True)
+        self.patch_cache_size = patch_cache_size
+        self._patches = OrderedDict()  # (layer, image_path) -> (tokens float16 (196, 768), background mask)
+
+    def similarity(self, query, layer):
+        """Cosine similarity of a (768,) query to every Pokémon image at a layer."""
+        return self.embeddings[layer].astype(np.float32) @ _normalize(query)
+
+    def patch_tokens(self, model, image_processor, paths, layer, batch_size=32, device="cpu"):
+        """Normalized patch tokens and background masks of Pokémon images (cached)."""
+        missing = [p for p in paths if (layer, p) not in self._patches]
+        for i in range(0, len(missing), batch_size):
+            chunk = missing[i : i + batch_size]
+            batch = torch.cat([preprocess(REPO_ROOT / p, image_processor, device)[1] for p in chunk])
+            tokens = _normalize(_patch_tokens(model, batch, layer).cpu().numpy()).astype(np.float16)
+            for p, t, bg in zip(chunk, tokens, _background_patches(batch)):
+                self._patches[(layer, p)] = (t, bg)
+                if len(self._patches) > self.patch_cache_size:
+                    self._patches.popitem(last=False)
+        result = []
+        for p in paths:
+            self._patches.move_to_end((layer, p))
+            result.append(self._patches[(layer, p)])
+        return result
+
+
+_LOCAL_BANKS = {}
+
+
+def local_bank(model, image_processor, device="cpu"):
+    """Bank built from the local embeddings cache (computed once if missing), kept in memory."""
+    slug = model_slug(model)
+    if slug not in _LOCAL_BANKS:
+        embeddings = {}
+        for L in range(1, NUM_LAYERS + 1):
+            embeddings[L], index, _ = pokemon_embeddings(model, image_processor, L, device=device)
+        _LOCAL_BANKS[slug] = PokemonBank(embeddings, index)
+    return _LOCAL_BANKS[slug]
+
+
+# --- Nearest neighbours ------------------------------------------------------------
+
+
+def neighbours(model, image_processor, image, k=5, layer=FINAL_LAYER, exclude_path=None, bank=None, device="cpu"):
     """
     The k Pokémon dataset images most similar to the image (cosine similarity of the CLS
     embedding at the given layer). The query itself is excluded: by exclude_path
     (repo-relative source path) and by near-identical similarity (> 0.9999).
+    bank: PokemonBank to search (default: the local embeddings cache).
     Returns a DataFrame with rank, image_path, label, similarity and layer.
     """
-    embeddings, index, _ = pokemon_embeddings(model, image_processor, layer, device=device)
+    bank = bank or local_bank(model, image_processor, device)
+    index = bank.index
     _, pixels = preprocess(image, image_processor, device)
     query = cls_embeddings(model, _forward(model, pixels))[layer][0]
-    similarity = _normalize(embeddings) @ _normalize(query)
+    similarity = bank.similarity(query, layer)
 
     result = index.assign(similarity=similarity)
     keep = result["similarity"] < 0.9999
@@ -162,6 +220,7 @@ def region_matches(
     layer=MATCH_LAYER,
     skip_background=True,
     exclude_path=None,
+    bank=None,
     batch_size=32,
     device="cpu",
 ):
@@ -190,28 +249,27 @@ def region_matches(
     row, col = region
     query = _normalize(_patch_tokens(model, pixels, layer)[0, row * 14 + col].cpu().numpy())
 
-    _, index, _ = pokemon_embeddings(model, image_processor, device=device)
+    bank = bank or local_bank(model, image_processor, device)
+    index = bank.index
     classes = [label for label, _ in top_k(model, pixels, n_classes)]
-    near = neighbours(model, image_processor, img, n_neighbours, exclude_path=exclude_path, device=device)
+    near = neighbours(model, image_processor, img, n_neighbours, exclude_path=exclude_path, bank=bank, device=device)
     paths = list(dict.fromkeys(list(near["image_path"]) + list(index.loc[index["label"].isin(classes), "image_path"])))
     if exclude_path is not None:
         paths = [p for p in paths if p != str(exclude_path)]
 
     best = []
-    for i in range(0, len(paths), batch_size):
-        batch = torch.cat([preprocess(REPO_ROOT / p, image_processor, device)[1] for p in paths[i : i + batch_size]])
-        tokens = _normalize(_patch_tokens(model, batch, layer).cpu().numpy())  # (b, 196, 768)
-        sims = tokens @ query  # (b, 196)
+    for path, (tokens, background) in zip(paths, bank.patch_tokens(model, image_processor, paths, layer, batch_size, device)):
+        sims = tokens.astype(np.float32) @ query  # (196,)
         if skip_background:
-            sims = np.where(_background_patches(batch), -np.inf, sims)
-        for path, s in zip(paths[i : i + batch_size], sims):
-            best.append((path, int(s.argmax()), float(s.max())))
+            sims = np.where(background, -np.inf, sims)
+        best.append((path, int(sims.argmax()), float(sims.max())))
 
+    labels = dict(zip(index["image_path"], index["label"]))
     rows = []
     for path, patch, sim in sorted(best, key=lambda t: -t[2])[:k]:
         r, c = divmod(patch, 14)
         w, h = load_image(REPO_ROOT / path).size
-        rows.append({"image_path": path, "label": Path(path).parent.name, "row": r, "col": c,
+        rows.append({"image_path": path, "label": labels.get(path, Path(path).parent.name), "row": r, "col": c,
                      "box": _patch_box(r, c, w, h), "similarity": sim})
     return {
         "region": region,
@@ -225,10 +283,11 @@ def region_matches(
 # --- Everything for one image ------------------------------------------------------
 
 
-def explain_image(model, image_processor, image, meta=None, k=5, device="cpu"):
+def explain_image(model, image_processor, image, meta=None, k=5, bank=None, device="cpu"):
     """
     All Phase II explanations of one image (a path or PIL image), e.g. for a gallery item
     (meta = GalleryDataset.meta(idx); its source_path is excluded from the neighbours).
+    bank: PokemonBank to search (default: the local embeddings cache).
     Returns a dict: image, top_k, grad_cam, occlusion, agreement, neighbours,
     region_matches, meta.
     """
@@ -242,7 +301,7 @@ def explain_image(model, image_processor, image, meta=None, k=5, device="cpu"):
         "grad_cam": cam,
         "occlusion": occ,
         "agreement": agreement(cam, occ),
-        "neighbours": neighbours(model, image_processor, img, k, exclude_path=exclude, device=device),
-        "region_matches": region_matches(model, image_processor, img, k, cam=cam, exclude_path=exclude, device=device),
+        "neighbours": neighbours(model, image_processor, img, k, exclude_path=exclude, bank=bank, device=device),
+        "region_matches": region_matches(model, image_processor, img, k, cam=cam, exclude_path=exclude, bank=bank, device=device),
         "meta": meta,
     }

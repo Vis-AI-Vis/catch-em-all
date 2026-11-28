@@ -96,6 +96,9 @@ def grad_cam(
     if weighting not in ("token", "channel_mean"):
         raise ValueError(f"Unknown weighting {weighting!r}")
     img, pixels = preprocess(image, image_processor, device)
+    # The input requires a gradient, so the hooked activation gets one even if the model's
+    # weights are frozen (model.requires_grad_(False) saves ≈ 0.9 GB peak memory).
+    pixels.requires_grad_(True)
     norm = encoder_blocks(model)[layer].layernorm_before
     saved = {}
 

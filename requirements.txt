@@ -1,5 +1,9 @@
 # Python 3.11 — pyenv virtualenv "ai-and-vis"
 # Versions pinned to the working environment (2026-11-27)
+
+# CPU-only PyTorch builds (much smaller; needed for Streamlit Community Cloud, which has no GPU).
+# On macOS the CPU index serves the normal macOS wheels.
+--extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.15.0
 transformers==5.22.1
 numpy==2.4.6
@@ -9,6 +13,10 @@ matplotlib==3.11.2
 plotly==7.1.0
 tqdm==4.70.1
 opencv-python-headless==5.0.0.93  # only for src/preprocessing.py (cartoonizing)
+
+# Dashboard (dashboard.py)
+streamlit==1.67.0
+kagglehub==1.0.3  # downloads the Pokémon image dataset at app start
 
 # Notebooks
 ipykernel==7.4.0

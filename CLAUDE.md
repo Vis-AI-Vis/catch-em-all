@@ -40,9 +40,26 @@ pip install -r requirements.txt
 # Predict all datasets (or load cached predictions) and plot confidence vs. entropy.
 # Must be run from the repo root as a module, because the code imports `src.*`.
 python -m src.pokemon_classifier
+
+# Explanation dashboard (Streamlit), see docs/dashboard.md
+streamlit run dashboard.py
+python -m scripts.export_dashboard_assets   # refresh assets/dashboard/ (only when model/gallery change)
 ```
 
 Notebooks live in the repo root and import from `src` directly (`from src.pokemon_classifier import load_model, ...`), with `%autoreload 2` enabled.
+
+**Dashboard (`dashboard.py`)** must run on a fresh machine (Streamlit Community Cloud):
+- Never import `src.pokemon_classifier` in the dashboard. It lists the local dataset folders on import, and those don't exist on a fresh machine.
+- It loads its data via `src/dashboard_assets.py`:
+  - `assets/dashboard/` is committed and contains derived data only: float16 embeddings for 12 layers, the index, the gallery animal photos and `gallery.csv`.
+  - The Pokémon images come from local `images/pokemon/` or a `kagglehub` download (`hlrhegemony/pokemon-image-dataset`, no login needed, same file layout).
+  - The model comes from local `models/` or Hugging Face.
+  - **Never commit Pokémon artwork.**
+- Caching:
+  - `st.cache_resource` holds the model (weights frozen with `requires_grad_(False)`, which saves ≈ 0.9 GB in Grad-CAM) and a `PokemonBank`.
+  - `st.cache_data` holds the per-image results, keyed by the image's SHA1 hash.
+- Batches of 8 keep memory down. The measured peak is ≈ 1.5 GB per session.
+- Test headless with `streamlit.testing.v1.AppTest`; it supports `file_uploader(...).upload(name, bytes, mime)`.
 
 ## Architecture
 
@@ -61,7 +78,8 @@ Notebooks live in the repo root and import from `src` directly (`from src.pokemo
   - Forward hooks must return `None`, otherwise they replace the layer output. In transformers 5 the blocks are at `model.vit.layers` (older versions: `model.vit.encoder.layer`); use `encoder_blocks(model)`.
 - `src/explain_examples.py` (Phase II, "what does it see"):
   - `pokemon_embeddings`: cached CLS embeddings per layer. Layer 12 is the layer-normed CLS, exactly what the classifier reads.
-  - `neighbours`: cosine kNN over the Pokémon dataset. It excludes the query by `exclude_path` and by near-identical similarity.
+  - `PokemonBank`: normalized float16 embeddings per layer plus an index, with a bounded patch-token cache. `local_bank()` builds one from the local cache (kept in memory), and `src.dashboard_assets.load_bank()` builds one from the bundle.
+  - `neighbours`: cosine kNN over the Pokémon dataset. It takes `bank=` (default: the local bank) and excludes the query by `exclude_path` and by near-identical similarity.
   - `region_matches` ("this looks like that"): patch tokens at block 10. The default region is the Grad-CAM argmax, and white background patches are skipped. It searches the nearest neighbours plus all images of the top-3 classes.
   - `explain_image`: computes everything for one image. The plots are in `src/visualisation.py` (`show_saliency`, `show_saliency_row`, `show_neighbours`, `show_region_matches`, `show_explanation`).
 - Phase II notebook figures saved to disk go to `output/phase2_explanations/`. Keep large figure loops out of the notebook output (`show_explanation(..., show=False)`), so the notebook stays small enough for git.
@@ -75,3 +93,6 @@ Notebooks live in the repo root and import from `src` directly (`from src.pokemo
 - **Representative gallery (Phase II):** the curated example images are listed in `data/phaseII_representatives.csv`. This manifest is **tracked by git** and is the source of truth, with repo-relative paths, category, triplet `group_id`, Phase I prediction and the reason each image was chosen. The images are copies in `images/phaseII_representatives/<category>/` (local). Rebuild them with `build_gallery(load_manifest())`, which skips existing copies and removes files that are no longer in the manifest. Categories: `confident_mistake`, `style_triplet` (the same AM-2k photo in 3 versions, matched by `<class>/<file stem>`), `properly_uncertain`, `pokemon_control`. Run Phase II explanations on this gallery by default.
 - **Embeddings cache (Phase II):** `predictions/embeddings/<model_slug>/pokemon_layer{1..12}.npy` plus `pokemon_index.csv` (row order). The model name is part of the path, so a base-model comparison never mixes caches. All 12 layers are computed in one pass (≈ 75 s on CPU). Delete the folder to recompute.
 - **Running notebooks headless:** `nbclient`/`nbconvert` are not installed. The notebook can be run in VS Code, or cell by cell through `jupyter_client` (the `ai-and-vis` env has it).
+
+# Final Presentation
+- Context for the final presentation is given in FINAL_REPRESENTATION.md.
