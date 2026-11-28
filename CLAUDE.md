@@ -55,6 +55,16 @@ Notebooks live in the repo root and import from `src` directly (`from src.pokemo
 - `src/preprocessing.py`: `cartoonize_image` and `create_cartoon_dataset` (OpenCV) build the `AM-2k_bg-removed-cartoonized` dataset with the same folder structure.
 - `src/visualisation.py`: confidence-vs-entropy plots, static (matplotlib) and interactive/filterable (plotly HTML), plus `show_image_grid` for thumbnails.
 - `src/gallery.py` (Phase II): the representative gallery. It proposes candidates from the cached predictions (no model needed), turns the chosen images into manifest rows (`entry`, `triplet_entries`), handles the manifest (`save_manifest`/`load_manifest`), copies the images (`build_gallery`), and loads them with `GalleryDataset`, which returns `(pixel_values, idx)` and has a `meta(idx)` accessor for the manifest row. This module self-contains its path constants and does not import the model.
+- `src/explain_saliency.py` (Phase II, "where does it look"): `grad_cam` and `occlusion` return plain dicts (`map` at image size, `grid`, `label`, `probability`). `agreement` gives the Spearman correlation between the two. Defaults were chosen by testing on the gallery:
+  - Grad-CAM: **block 10 (`layer=-3`), token-wise weighting** (gradient × activation per patch). Classic Grad-CAM on the last block is dominated by background artefact tokens.
+  - Occlusion: **64 px regions, stride 32, mean fill, log-probability drop**. The probability saturates at high confidence; a white fill is not neutral, since Pokémon images have white backgrounds.
+  - Forward hooks must return `None`, otherwise they replace the layer output. In transformers 5 the blocks are at `model.vit.layers` (older versions: `model.vit.encoder.layer`); use `encoder_blocks(model)`.
+- `src/explain_examples.py` (Phase II, "what does it see"):
+  - `pokemon_embeddings`: cached CLS embeddings per layer. Layer 12 is the layer-normed CLS, exactly what the classifier reads.
+  - `neighbours`: cosine kNN over the Pokémon dataset. It excludes the query by `exclude_path` and by near-identical similarity.
+  - `region_matches` ("this looks like that"): patch tokens at block 10. The default region is the Grad-CAM argmax, and white background patches are skipped. It searches the nearest neighbours plus all images of the top-3 classes.
+  - `explain_image`: computes everything for one image. The plots are in `src/visualisation.py` (`show_saliency`, `show_saliency_row`, `show_neighbours`, `show_region_matches`, `show_explanation`).
+- Phase II notebook figures saved to disk go to `output/phase2_explanations/`. Keep large figure loops out of the notebook output (`show_explanation(..., show=False)`), so the notebook stays small enough for git.
 
 ### Data and caching
 
@@ -63,3 +73,5 @@ Notebooks live in the repo root and import from `src` directly (`from src.pokemo
 - `predictions/predictions.csv` and `predictions/confidences.npy` are legacy files from before per-dataset caching (relative paths, no entropy columns).
 - The "confident" threshold used throughout Phase I is **confidence > 0.70**. Phase II uses **> 0.5** by default (a parameter in `src/gallery.py`). Entropy is reported normalised by `log(1025)`.
 - **Representative gallery (Phase II):** the curated example images are listed in `data/phaseII_representatives.csv`. This manifest is **tracked by git** and is the source of truth, with repo-relative paths, category, triplet `group_id`, Phase I prediction and the reason each image was chosen. The images are copies in `images/phaseII_representatives/<category>/` (local). Rebuild them with `build_gallery(load_manifest())`, which skips existing copies and removes files that are no longer in the manifest. Categories: `confident_mistake`, `style_triplet` (the same AM-2k photo in 3 versions, matched by `<class>/<file stem>`), `properly_uncertain`, `pokemon_control`. Run Phase II explanations on this gallery by default.
+- **Embeddings cache (Phase II):** `predictions/embeddings/<model_slug>/pokemon_layer{1..12}.npy` plus `pokemon_index.csv` (row order). The model name is part of the path, so a base-model comparison never mixes caches. All 12 layers are computed in one pass (≈ 75 s on CPU). Delete the folder to recompute.
+- **Running notebooks headless:** `nbclient`/`nbconvert` are not installed. The notebook can be run in VS Code, or cell by cell through `jupyter_client` (the `ai-and-vis` env has it).

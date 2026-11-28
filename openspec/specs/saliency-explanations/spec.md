@@ -1,10 +1,10 @@
-# Spec Delta
+# saliency-explanations Specification
 
 ## Purpose
 
 Shows which regions of an input image drive the Pokémon classifier towards a given class, so users can see where the model "looks" when it (mis)identifies a real animal as a Pokémon.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Class-specific Grad-CAM map
 The system SHALL compute a Grad-CAM heatmap for an image and a target class, at the input image's resolution, with values normalized to [0, 1]. The target class SHALL default to the top-1 prediction and accept any class.
@@ -22,11 +22,15 @@ The system SHALL compute a Grad-CAM heatmap for an image and a target class, at 
 - **THEN** it has the same height and width as the displayed image and all values lie in [0, 1]
 
 ### Requirement: Patch occlusion map
-The system SHALL compute an occlusion map for an image and a target class by hiding image regions one at a time and recording the drop in the target class probability. Region size, stride and fill value SHALL be configurable.
+The system SHALL compute an occlusion map for an image and a target class by hiding image regions one at a time and recording the drop in the target class score. Region size, stride, fill value and score (log-probability by default, or probability) SHALL be configurable.
 
-#### Scenario: Probability drop
-- **WHEN** an occlusion map is computed
-- **THEN** each region's value is the target probability on the full image minus the probability with that region hidden, and the map reports the unoccluded probability
+#### Scenario: Score drop
+- **WHEN** an occlusion map is computed with the default score
+- **THEN** each region's value is the target log-probability on the full image minus the log-probability with that region hidden, and the map reports the unoccluded probability
+
+#### Scenario: Probability score
+- **WHEN** an occlusion map is computed with the probability score
+- **THEN** each region's value is the drop in the target probability
 
 #### Scenario: Region size, stride and fill
 - **WHEN** the region size, stride or fill value is changed

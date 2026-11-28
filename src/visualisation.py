@@ -284,3 +284,171 @@ def show_image_grid(paths, titles=None, ncols=6, thumb_size=2.2, suptitle=None, 
     if save_path is not None:
         fig.savefig(save_path, dpi=120)
     plt.show()
+
+
+# --- Phase II: saliency overlays ----------------------------------------------------
+
+SALIENCY_CMAP = "inferno"
+METHOD_NAMES = {"grad_cam": "Grad-CAM", "occlusion": "Occlusion"}
+
+
+def _saliency_legend(fig, mappable, ax, method, label):
+    """Colour bar with a plain-language explanation of the colour scale."""
+    bar = fig.colorbar(mappable, ax=ax, fraction=0.046, pad=0.02)
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(labelsize=7, colors=INK)
+    if method == "grad_cam":
+        bar.set_ticks([0, 1])
+        bar.set_ticklabels(["none", "strong"])
+        bar.set_label(f"How much this region\nspeaks for '{label}'", fontsize=7, color=INK)
+    else:
+        # Occlusion: drop in log-probability (or probability), see occlusion()
+        lo, hi = mappable.get_clim()
+        bar.set_ticks([lo, hi])
+        bar.set_ticklabels(["no change", f"{hi:.2g}"])
+        bar.set_label(
+            f"How much less sure the model is\nof '{label}' when this region is hidden",
+            fontsize=7,
+            color=INK,
+        )
+
+
+def show_saliency(image, result, method="grad_cam", ax=None, alpha=0.5, vmax=None, title=None, legend=True):
+    """
+    Saliency map as a semi-transparent overlay on the image.
+
+    image: PIL image; result: dict from grad_cam() or occlusion()
+    vmax: upper end of the colour scale (use the same value to compare several images)
+    """
+    own_figure = ax is None
+    if own_figure:
+        fig, ax = plt.subplots(figsize=(4.5, 4))
+    fig = ax.figure
+    heat = result["map"]
+    if vmax is None:
+        vmax = 1.0 if method == "grad_cam" else max(float(heat.max()), 1e-6)
+    ax.imshow(image)
+    mappable = ax.imshow(heat, cmap=SALIENCY_CMAP, alpha=alpha, vmin=0, vmax=vmax)
+    ax.axis("off")
+    if title is None:
+        title = f"{METHOD_NAMES[method]}: {result['label']} ({result['probability']:.0%})"
+    ax.set_title(title, fontsize=9, color=INK)
+    if legend:
+        _saliency_legend(fig, mappable, ax, method, result["label"])
+    if own_figure:
+        fig.tight_layout()
+        plt.show()
+
+
+def show_saliency_row(images, results, method="grad_cam", titles=None, suptitle=None, size=3.2):
+    """Several images side by side with the same colour scale (e.g. a style triplet)."""
+    n = len(images)
+    fig, axes = plt.subplots(1, n, figsize=(n * size + 0.8, size + 0.6), squeeze=False)
+    vmax = 1.0 if method == "grad_cam" else max(max(float(r["map"].max()) for r in results), 1e-6)
+    titles = titles or [None] * n
+    for i, (ax, img, res, title) in enumerate(zip(axes[0], images, results, titles)):
+        show_saliency(img, res, method, ax=ax, vmax=vmax, title=title, legend=(i == n - 1))
+    if suptitle:
+        fig.suptitle(suptitle, color=INK)
+    fig.tight_layout()
+    plt.show()
+
+
+# --- Phase II: example-based explanations ------------------------------------------
+
+MATCH_COLOUR = "#1baf7a"
+
+
+def _show_thumb(ax, path_or_img, title, box=None):
+    from PIL import Image
+
+    img = Image.open(path_or_img).convert("RGB") if not hasattr(path_or_img, "size") else path_or_img
+    ax.imshow(img)
+    if box is not None:
+        x0, y0, x1, y1 = box
+        ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, lw=2.5, ec=MATCH_COLOUR))
+    ax.set_title(title, fontsize=8, color=INK)
+    ax.axis("off")
+
+
+def show_neighbours(image, nbrs, repo_root, title=None, axes=None):
+    """The query image followed by its nearest Pokémon images (DataFrame from neighbours())."""
+    own = axes is None
+    if own:
+        fig, axes = plt.subplots(1, len(nbrs) + 1, figsize=(2.3 * (len(nbrs) + 1), 2.8))
+    _show_thumb(axes[0], image, title or "Input")
+    for ax, r in zip(axes[1:], nbrs.itertuples()):
+        _show_thumb(ax, repo_root / r.image_path, f"{r.rank}. {r.label}\nsimilarity {r.similarity:.2f}")
+    if own:
+        axes[0].figure.suptitle(f"Most similar Pokémon images (layer {nbrs['layer'].iloc[0]})", color=INK, fontsize=10)
+        axes[0].figure.tight_layout()
+        plt.show()
+
+
+def show_region_matches(image, matches, repo_root, axes=None):
+    """'This looks like that': the query region and the most similar Pokémon image regions."""
+    rows = matches["matches"]
+    own = axes is None
+    if own:
+        fig, axes = plt.subplots(1, len(rows) + 1, figsize=(2.3 * (len(rows) + 1), 2.8))
+    _show_thumb(axes[0], image, "This region ...", matches["region_box"])
+    for ax, r in zip(axes[1:], rows.itertuples()):
+        _show_thumb(ax, repo_root / r.image_path, f"... looks like this\n{r.label} ({r.similarity:.2f})", r.box)
+    if own:
+        c = matches["candidates"]
+        axes[0].figure.suptitle(
+            f"'This looks like that' (searched {c['n_images']} images: nearest neighbours + {', '.join(c['classes'])})",
+            color=INK, fontsize=10,
+        )
+        axes[0].figure.tight_layout()
+        plt.show()
+
+
+def show_explanation(expl, repo_root, save_path=None, show=True):
+    """
+    Combined view of explain_image(): input + top-k, Grad-CAM, occlusion (row 1),
+    nearest Pokémon neighbours (row 2), 'this looks like that' region matches (row 3).
+    """
+    k = len(expl["neighbours"])
+    fig = plt.figure(figsize=(max(2.6 * (k + 1), 16), 10))
+    grid = fig.add_gridspec(3, k + 1, height_ratios=[1.25, 1, 1])
+    top = grid[0, :].subgridspec(1, 4, width_ratios=[1, 1.1, 1.15, 1.15], wspace=0.55)
+
+    ax = fig.add_subplot(top[0])
+    _show_thumb(ax, expl["image"], "Input")
+    ax = fig.add_subplot(top[1])
+    labels = [label for label, _ in expl["top_k"]][::-1]
+    probs = [p for _, p in expl["top_k"]][::-1]
+    ax.barh(labels, probs, color=SERIES_COLOURS[0])
+    for y, p in enumerate(probs):
+        ax.text(min(p + 0.02, 0.8), y, f"{p:.0%}", va="center", fontsize=8, color=INK)
+    ax.set_xlim(0, 1)
+    ax.set_title("Model's top guesses", fontsize=9, color=INK)
+    ax.tick_params(labelsize=8, colors=INK)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    show_saliency(expl["image"], expl["grad_cam"], "grad_cam", ax=fig.add_subplot(top[2]), title="Where it looks (Grad-CAM)")
+    show_saliency(
+        expl["image"], expl["occlusion"], "occlusion", ax=fig.add_subplot(top[3]),
+        title=f"Where hiding hurts (occlusion)\nagreement {expl['agreement']:.2f}",
+    )
+
+    show_neighbours(
+        expl["image"], expl["neighbours"], repo_root, "Most similar\nPokémon images →",
+        axes=[fig.add_subplot(grid[1, i]) for i in range(k + 1)],
+    )
+    m = expl["region_matches"]
+    show_region_matches(expl["image"], m, repo_root, axes=[fig.add_subplot(grid[2, i]) for i in range(len(m["matches"]) + 1)])
+
+    meta = expl.get("meta") or {}
+    heading = f"{meta.get('true_label', '')} → {expl['top_k'][0][0]} ({expl['top_k'][0][1]:.0%})"
+    if meta.get("category"):
+        heading += f"   ·   gallery: {meta['category']} {meta.get('group_id', '')}"
+    fig.suptitle(heading.strip(" →"), color=INK, fontsize=12)
+    fig.tight_layout()
+    if save_path is not None:
+        fig.savefig(save_path, dpi=110)
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
