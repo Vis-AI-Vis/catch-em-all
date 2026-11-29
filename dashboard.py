@@ -209,7 +209,11 @@ def example_label(i):
 
 
 st.sidebar.subheader("Gallery example")
-choice = st.sidebar.selectbox("Example", list(gallery.index), format_func=example_label, label_visibility="collapsed")
+# ?example=<image_id> in the URL preselects a gallery example (shareable demo links, screenshots)
+requested = st.query_params.get("example")
+matches = gallery.index[gallery["image_id"] == requested] if requested else []
+choice = st.sidebar.selectbox("Example", list(gallery.index), format_func=example_label, label_visibility="collapsed",
+                              index=list(gallery.index).index(matches[0]) if len(matches) else 0)
 example_note = st.sidebar.empty()  # filled below, so the note sits directly under the example list
 st.sidebar.subheader("Or upload your own photo")
 upload = st.sidebar.file_uploader(

@@ -11,3 +11,5 @@ venv/
 .env
 .cache/
 .vscode/
+# Presentation figures (contain Pokémon artwork, not redistributed via git)
+/presentation_figures/

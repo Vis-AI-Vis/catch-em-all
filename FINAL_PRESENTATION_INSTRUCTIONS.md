@@ -123,7 +123,7 @@ The style triplets make shape and texture separable: cartoonizing removes textur
 
 | First design | Why it failed | Fix |
 |---|---|---|
-| Classic Grad-CAM on the last block | dominated by a few background "artefact" tokens (the bison map sat in one background corner); agreement with occlusion only 0.25 | **token-wise weighting at block 10** → agreement 0.42 |
+| Classic Grad-CAM on the last block | marked mostly background (the bison map sat in one background corner); agreement with occlusion only 0.25 | **token-wise weighting at block 10** → agreement 0.42 |
 | Claim "block 10 agrees best" (only 5 blocks had been compared) | the full comparison of all 12 blocks showed that blocks 3–11 agree similarly (median: block 8 0.52, block 10 0.42, overlapping spreads); only the first blocks and block 12 (0.30) are clearly worse | claim corrected everywhere; block 10 kept as the default because region matches are meaningful there (horn ↔ horn); **block selector** added to the dashboard |
 | Nearest Pokémon at layers 1–2 ("Layer 1: Bouffalant 1.00") | in early layers *every* Pokémon is ≈ 0.99 similar, so the "nearest" one is chance | such layers are greyed out as "all Pokémon look alike here" (gap to the median < 0.02) |
 | Occlusion with the probability drop, 32 px squares | probability saturates at 99 %: maximum drop 0.006, so a flat map | **log-probability**, 64 px squares |
@@ -169,7 +169,7 @@ Live URL: `[[PLACEHOLDER: Streamlit Cloud URL, or "local demo"]]`
 2. **Where each block looks:** Grad-CAM for all 12 blocks in one strip, with block 10 framed.
 3. **Which block gives the most trustworthy map?**
    - Agreement with occlusion per block: the current image vs. the gallery median and middle half. The honest reading: blocks 3–11 are similar, block 8 is slightly highest, the first blocks and block 12 are worse. Agreement shows where the *explanation* is trustworthy, not where the model decides.
-   - The outlier-token profile: a few patches reach up to ~35× a typical patch's value, strongest in layers 6–8. This is a known ViT effect and explains noisy maps.
+   - The outlier-token profile: a few patches reach up to ~35× a typical patch's value, strongest in layers 6–8. Such outlier tokens are a known ViT effect and may contribute to noisy maps in some blocks; we measured them, but did not prove that they cause the noise.
 4. **"When does it become <Pokémon>?":** the nearest Pokémon image at each layer, with "from layer N on it is already <prediction>" highlighted.
 
 **Tab 4, "ℹ️ About / data sources":** how each method works (one line each), and credits for the Kaggle Pokémon dataset, the Animals dataset, AM-2k, the model, and © Nintendo / Creatures / Game Freak.
