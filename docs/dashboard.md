@@ -1,6 +1,8 @@
 # Explanation dashboard
 
-Interactive dashboard for the Phase II explanations: upload a photo (or pick a gallery example) and see the model's top guesses, where it looks (Grad-CAM), where hiding hurts (occlusion), the most similar Pokémon images and "this looks like that" region matches. A second tab compares the same photo in three versions (original, background removed, cartoonized); a third tab lists data sources and credits.
+Interactive dashboard for the Phase II explanations: upload a photo (or pick a gallery example) and see the model's top guesses (with a picture of the selected Pokémon), where it looks (Grad-CAM, block selectable, default 10), where hiding hurts (occlusion), the most similar Pokémon images and "this looks like that" region matches.
+
+Tabs: **Explanation** · **Same photo, 3 versions** (original / background removed / cartoonized) · **Inside the model** (model diagram, Grad-CAM for all 12 blocks, agreement with occlusion per block vs. the gallery, outlier tokens per layer, nearest Pokémon per layer and the layer from which the answer is stable; computed by `src/explain_layers.py`) · **About / data sources**.
 
 ## Run locally
 
@@ -18,8 +20,9 @@ Nothing has to be precomputed:
 | Pokémon images | local `images/pokemon/` if present, otherwise downloaded once from Kaggle via `kagglehub` (≈ 60 MB, no login needed) |
 | Model weights | local `models/` if present, otherwise downloaded once from Hugging Face (≈ 330 MB) |
 | Gallery examples | `assets/dashboard/gallery/` + `gallery.csv` (animal photos; Pokémon controls come from the Kaggle download) |
+| Gallery reference for "Inside the model" | `assets/dashboard/layer_reference.json` (median/quartiles per block over the 25 gallery images, 1 KB) |
 
-First start on a fresh machine: ≈ 45 s (downloads). Afterwards each new image takes ≈ 2 s; moving the sliders or switching tabs reuses cached results.
+First start on a fresh machine: ≈ 45 s (downloads). Afterwards each new image takes ≈ 3–3.5 s including all tabs (the "Inside the model" tab adds ≈ 0.1–0.3 s of computation); moving the sliders, changing the Grad-CAM block or switching tabs reuses cached results (occlusion is never recomputed for a block change).
 
 ## Deploy on Streamlit Community Cloud
 
@@ -34,14 +37,15 @@ Done once by a team member with access to the GitHub repository `Vis-AI-Vis/catc
 To check after deploying:
 
 - **PyTorch CPU build:** `requirements.txt` points pip to the CPU-only PyTorch index (`--extra-index-url https://download.pytorch.org/whl/cpu`) so the install stays small. Whether the pinned `torch==2.15.0` exists there for Linux could not be checked from the development machine; if the install fails, look at the deploy log and adjust the torch pin.
-- **Memory:** measured locally (macOS, peak process memory over a session with a gallery example, another guess, another layer, the 3-version tab and two uploads): **≈ 1.5 GB**. Most of it is PyTorch itself plus the model; the first forward pass alone adds ≈ 0.35 GB. Already reduced: frozen model weights for Grad-CAM (−0.9 GB) and batches of 8 instead of 32. If the app is stopped for exceeding the memory limit, check Streamlit's current resource limits; further options are a smaller patch-token cache (`PokemonBank(patch_cache_size=...)`) or dropping layers 1–11 from the bundle (disables the layer slider).
+- **Memory:** measured locally (macOS, peak process memory over a session with a gallery example, another block, another guess, the 3-version tab, the "Inside the model" tab and two uploads): **≈ 1.9 GB** (≈ 1.5 GB before the "Inside the model" tab; computing Grad-CAM for all 12 blocks in one backward pass adds ≈ 0.4 GB at peak — accepted by the team). Most of it is PyTorch itself plus the model; the first forward pass alone adds ≈ 0.35 GB. Already reduced: frozen model weights for Grad-CAM (−0.9 GB) and batches of 8 instead of 32. If the app is stopped for exceeding the memory limit, check Streamlit's current resource limits; further options are a smaller patch-token cache (`PokemonBank(patch_cache_size=...)`) or dropping layers 1–11 from the bundle (disables the layer slider).
 
 ## Updating the bundle
 
 `assets/dashboard/` is created from the local caches (needs `images/pokemon/`, the embeddings cache and the gallery):
 
 ```bash
-python -m scripts.export_dashboard_assets
+python -m scripts.export_dashboard_assets                          # full bundle
+python -m scripts.export_dashboard_assets --layer-reference-only   # only layer_reference.json (does not touch the 46 MB file)
 ```
 
 Only re-run when the model or the gallery changes — every run adds another ≈ 50 MB copy to the git history.

@@ -1,4 +1,5 @@
 import matplotlib.pyplot as plt
+import numpy as np
 
 # Categorical colours in fixed order: one per dataset
 SERIES_COLOURS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
@@ -292,7 +293,7 @@ SALIENCY_CMAP = "inferno"
 METHOD_NAMES = {"grad_cam": "Grad-CAM", "occlusion": "Occlusion"}
 
 
-def _saliency_legend(fig, mappable, ax, method, label):
+def _saliency_legend(fig, mappable, ax, method, label, bar_label=True):
     """Colour bar with a plain-language explanation of the colour scale."""
     bar = fig.colorbar(mappable, ax=ax, fraction=0.046, pad=0.02)
     bar.outline.set_visible(False)
@@ -300,20 +301,22 @@ def _saliency_legend(fig, mappable, ax, method, label):
     if method == "grad_cam":
         bar.set_ticks([0, 1])
         bar.set_ticklabels(["none", "strong"])
-        bar.set_label(f"How much this region\nspeaks for '{label}'", fontsize=7, color=INK)
+        if bar_label:
+            bar.set_label(f"How much this region\nspeaks for '{label}'", fontsize=7, color=INK)
     else:
         # Occlusion: drop in log-probability (or probability), see occlusion()
         lo, hi = mappable.get_clim()
         bar.set_ticks([lo, hi])
         bar.set_ticklabels(["no change", f"{hi:.2g}"])
-        bar.set_label(
-            f"How much less sure the model is\nof '{label}' when this region is hidden",
-            fontsize=7,
-            color=INK,
-        )
+        if bar_label:
+            bar.set_label(
+                f"How much less sure the model is\nof '{label}' when this region is hidden",
+                fontsize=7,
+                color=INK,
+            )
 
 
-def show_saliency(image, result, method="grad_cam", ax=None, alpha=0.5, vmax=None, title=None, legend=True):
+def show_saliency(image, result, method="grad_cam", ax=None, alpha=0.5, vmax=None, title=None, legend=True, bar_label=True):
     """
     Saliency map as a semi-transparent overlay on the image.
 
@@ -334,7 +337,7 @@ def show_saliency(image, result, method="grad_cam", ax=None, alpha=0.5, vmax=Non
         title = f"{METHOD_NAMES[method]}: {result['label']} ({result['probability']:.0%})"
     ax.set_title(title, fontsize=9, color=INK)
     if legend:
-        _saliency_legend(fig, mappable, ax, method, result["label"])
+        _saliency_legend(fig, mappable, ax, method, result["label"], bar_label)
     if own_figure:
         fig.tight_layout()
         plt.show()
@@ -452,3 +455,173 @@ def show_explanation(expl, repo_root, save_path=None, show=True):
         plt.show()
     else:
         plt.close(fig)
+
+
+# --- Phase II: inside the model (layer view) -------------------------------------------
+
+STAGE_COLOURS = {"early": "#9ec5ef", "middle": "#5a9be0", "late": "#2a5fa8"}
+HIGHLIGHT = "#eb6834"
+
+
+def _stage(block):
+    return "early" if block <= 4 else "middle" if block <= 8 else "late"
+
+
+def show_model_diagram(highlight_block=10, stable_from=None, ax=None):
+    """
+    The Vision Transformer as a pipeline: image -> 196 patches -> 12 blocks -> summary ->
+    1,025 Pokémon. Blocks are coloured early/middle/late; highlight_block is outlined and
+    the blocks from stable_from on are marked with a dot ("answer already formed").
+    Returns the figure.
+    """
+    own = ax is None
+    if own:
+        fig, ax = plt.subplots(figsize=(13, 2.6))
+    fig = ax.figure
+    ax.set_xlim(0, 26)
+    ax.set_ylim(0, 4)
+    ax.axis("off")
+
+    def box(x, w, text, colour, edge=INK, lw=1, fontcolour=INK, size=9):
+        ax.add_patch(plt.Rectangle((x, 1.2), w, 1.6, facecolor=colour, edgecolor=edge, lw=lw))
+        ax.text(x + w / 2, 2.0, text, ha="center", va="center", fontsize=size, color=fontcolour)
+
+    def arrow(x0, x1):
+        ax.annotate("", xy=(x1, 2.0), xytext=(x0, 2.0), arrowprops=dict(arrowstyle="->", color=INK, lw=1.2))
+
+    box(0, 2.2, "Your\nimage", "white")
+    arrow(2.2, 2.9)
+    box(2.9, 2.4, "196 patches\n(16×16 px)", "#eeeeea")
+    arrow(5.3, 5.9)
+    for b in range(1, 13):
+        x = 5.9 + (b - 1) * 1.15
+        edge, lw = (HIGHLIGHT, 2.5) if b == highlight_block else (INK, 0.8)
+        box(x, 1.0, str(b), STAGE_COLOURS[_stage(b)], edge=edge, lw=lw,
+            fontcolour="white" if _stage(b) == "late" else INK)
+        if stable_from is not None and b >= stable_from:
+            ax.plot(x + 0.5, 3.15, "o", color=HIGHLIGHT, ms=5)
+    arrow(5.9 + 12 * 1.15 - 0.15, 20.3)
+    box(20.3, 2.2, "Summary\n(CLS token)", "#eeeeea")
+    arrow(22.5, 23.1)
+    box(23.1, 2.8, "1,025 Pokémon\n(probabilities)", "white")
+    for stage, x0, x1 in [("early blocks 1–4", 1, 4), ("middle blocks 5–8", 5, 8), ("late blocks 9–12", 9, 12)]:
+        xa, xb = 5.9 + (x0 - 1) * 1.15, 5.9 + (x1 - 1) * 1.15 + 1.0
+        ax.text((xa + xb) / 2, 0.75, stage, ha="center", fontsize=8, color=INK)
+    ax.text(5.9 + (highlight_block - 1) * 1.15 + 0.5, 0.3, f"▲ block {highlight_block}", ha="center",
+            fontsize=8, color=HIGHLIGHT)
+    if stable_from is not None:
+        ax.text(5.8, 3.15, "● = nearest Pokémon is already the final answer", ha="right", va="center",
+                fontsize=8, color=HIGHLIGHT)
+    if own:
+        fig.tight_layout()
+    return fig
+
+
+def show_block_maps(image, all_blocks, alpha=0.5, highlight_block=10, axes=None):
+    """Grad-CAM of all 12 blocks (dict from grad_cam_all_blocks) in a 2 x 6 grid. Returns the figure."""
+    own = axes is None
+    if own:
+        fig, axes = plt.subplots(2, 6, figsize=(14, 5.2))
+    axes = list(np.asarray(axes).ravel())
+    for ax, block in zip(axes, range(1, 13)):
+        ax.imshow(image)
+        ax.imshow(all_blocks["maps"][block], cmap=SALIENCY_CMAP, alpha=alpha, vmin=0, vmax=1)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        colour = HIGHLIGHT if block == highlight_block else INK
+        for spine in ax.spines.values():
+            spine.set_visible(block == highlight_block)
+            spine.set_color(HIGHLIGHT)
+            spine.set_linewidth(3)
+        ax.set_title(f"Block {block} ({_stage(block)})", fontsize=9, color=colour)
+    fig = axes[0].figure
+    if own:
+        fig.suptitle(f"Where each block looks for '{all_blocks['label']}'", color=INK)
+        fig.tight_layout()
+    return fig
+
+
+def show_block_agreement(agreement, reference=None, highlight_block=10, ax=None):
+    """
+    Agreement of each block's Grad-CAM with occlusion: this image (line) and the gallery
+    median with quartile band (reference from layer_reference.json). Returns the figure.
+    """
+    own = ax is None
+    if own:
+        fig, ax = plt.subplots(figsize=(6.5, 3.4))
+    fig = ax.figure
+    blocks = list(range(1, 13))
+    if reference is not None:
+        ref = reference["agreement"]
+        ax.fill_between(blocks, ref["q25"], ref["q75"], color=GRID, alpha=0.9, lw=0, label="gallery: middle half")
+        ax.plot(blocks, ref["median"], color="#8a8a85", lw=2, ls="--", label=f"gallery median ({reference['n_images']} images)")
+    ax.plot(blocks, [agreement[b] for b in blocks], "o-", color=SERIES_COLOURS[0], lw=2, label="this image")
+    ax.axvline(highlight_block, color=HIGHLIGHT, lw=1.5, alpha=0.8)
+    ax.text(highlight_block + 0.15, 0.95, f"block {highlight_block}", color=HIGHLIGHT,
+            fontsize=8, va="top", transform=ax.get_xaxis_transform())
+    ax.axhline(0, color=INK, lw=0.6)
+    ax.set_xticks(blocks)
+    ax.set_xlabel("Block", color=INK)
+    ax.set_ylabel("Agreement with occlusion", color=INK)
+    ax.grid(color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(colors=INK, labelsize=8)
+    ax.legend(frameon=False, fontsize=8, loc="lower right")
+    if own:
+        fig.tight_layout()
+    return fig
+
+
+def show_outlier_profile(profile, reference=None, ax=None):
+    """How far the most extreme patch tokens stand out per layer (DataFrame from outlier_profile)."""
+    own = ax is None
+    if own:
+        fig, ax = plt.subplots(figsize=(6.5, 3.4))
+    fig = ax.figure
+    colours = [STAGE_COLOURS[_stage(b)] for b in profile["layer"]]
+    ax.bar(profile["layer"], profile["ratio"], color=colours, label="this image")
+    if reference is not None:
+        ax.plot(reference["blocks"], reference["outlier_ratio"]["median"], "--", color="#8a8a85", lw=2, label="gallery median")
+    ax.set_xticks(list(profile["layer"]))
+    ax.set_xlabel("Layer", color=INK)
+    ax.set_ylabel("Strongest patch / typical patch", color=INK)
+    ax.grid(axis="y", color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(colors=INK, labelsize=8)
+    ax.legend(frameon=False, fontsize=8)
+    if own:
+        fig.tight_layout()
+    return fig
+
+
+def show_nearest_per_layer(nearest, repo_root, axes=None):
+    """The nearest Pokémon image at each layer (dict from nearest_per_layer); layers from
+    which the answer is stable are framed. Returns the figure."""
+    table, stable = nearest["table"], nearest["stable_from"]
+    own = axes is None
+    if own:
+        fig, axes = plt.subplots(2, 6, figsize=(14, 5.4))
+    axes = list(np.asarray(axes).ravel())
+    from PIL import Image
+
+    for ax, row in zip(axes, table.itertuples()):
+        clear = getattr(row, "stands_out", True)
+        ax.imshow(Image.open(repo_root / row.image_path).convert("RGB"), alpha=1.0 if clear else 0.3)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        is_stable = stable is not None and row.layer >= stable
+        for spine in ax.spines.values():
+            spine.set_visible(is_stable)
+            spine.set_color(HIGHLIGHT)
+            spine.set_linewidth(3)
+        detail = f"stands out by {row.gap_to_median:.2f}" if clear else "all Pokémon look alike here"
+        ax.set_title(f"Layer {row.layer}: {row.label}\n({detail})", fontsize=8,
+                     color=HIGHLIGHT if is_stable else (INK if clear else "#9a9a95"))
+    fig = axes[0].figure
+    if own:
+        fig.tight_layout()
+    return fig

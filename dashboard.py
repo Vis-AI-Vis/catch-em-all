@@ -23,15 +23,20 @@ from PIL import Image, UnidentifiedImageError
 
 # Note: do not import src.pokemon_classifier here - it lists the local dataset folders on
 # import, which do not exist on a fresh machine.
-from src.dashboard_assets import load_bank, load_gallery, load_meta, missing_images, pokemon_image_root
+from src.dashboard_assets import load_bank, load_gallery, load_layer_reference, load_meta, missing_images, pokemon_image_root
 from src.explain_examples import FINAL_LAYER, neighbours, region_matches
+from src.explain_layers import analyse_layers
 from src.explain_saliency import agreement, grad_cam, occlusion, preprocess, top_k
-from src.visualisation import INK, SERIES_COLOURS, show_neighbours, show_region_matches, show_saliency
+from src.visualisation import (
+    INK, SERIES_COLOURS, show_block_agreement, show_block_maps, show_model_diagram, show_nearest_per_layer,
+    show_neighbours, show_outlier_profile, show_region_matches, show_saliency,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent
 MODEL_ID = "skshmjn/Pokemon-classifier-gen9-1025"
 MAX_SIDE = 1024  # uploads are downscaled to this longest side
 BATCH_SIZE = 8  # small batches keep the peak memory low (Streamlit Community Cloud)
+DEFAULT_BLOCK = 10  # Grad-CAM block shown by default (see the "Inside the model" tab for why)
 CATEGORY_NAMES = {
     "confident_mistake": "Confident mistake",
     "style_triplet": "Same photo, 3 versions",
@@ -90,12 +95,25 @@ def compute_top(data, key):
 
 
 @st.cache_data(show_spinner=False, max_entries=64)
-def compute_saliency(data, key, target):
+def compute_occlusion(data, key, target):
     model, processor = get_model()
-    img = open_image(data)
-    cam = grad_cam(model, processor, img, target=target)
-    occ = occlusion(model, processor, img, target=target, batch_size=BATCH_SIZE)
-    return cam, occ, agreement(cam, occ)
+    return occlusion(model, processor, open_image(data), target=target, batch_size=BATCH_SIZE)
+
+
+@st.cache_data(show_spinner=False, max_entries=256)
+def compute_cam(data, key, target, block=DEFAULT_BLOCK):
+    """Grad-CAM of one block (1..12) for one target; cached per block, occlusion is not recomputed."""
+    model, processor = get_model()
+    return grad_cam(model, processor, open_image(data), target=target, layer=block - 1)
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def compute_layers(data, key, target):
+    """Everything for the 'Inside the model' tab (reuses the cached occlusion map)."""
+    model, processor = get_model()
+    bank = get_pokemon()[0]
+    occ = compute_occlusion(data, key, target)
+    return analyse_layers(model, processor, open_image(data), occ, target=target, bank=bank)
 
 
 @st.cache_data(show_spinner=False, max_entries=128)
@@ -109,7 +127,7 @@ def compute_neighbours(data, key, layer, k=5):
 def compute_regions(data, key, target):
     model, processor = get_model()
     bank = get_pokemon()[0]
-    cam, _, _ = compute_saliency(data, key, target)
+    cam = compute_cam(data, key, target, DEFAULT_BLOCK)  # region matches are defined at block 10
     return region_matches(model, processor, open_image(data), cam=cam, bank=bank, batch_size=BATCH_SIZE)
 
 
@@ -149,6 +167,13 @@ def top_guesses_figure(guesses, selected):
         ax.spines[side].set_visible(False)
     fig.tight_layout()
     return fig
+
+
+def pokemon_image(label):
+    """Path of one dataset image of a Pokémon (any), or None if the dataset has none."""
+    index = get_pokemon()[0].index
+    paths = index.loc[index["label"] == label, "image_path"]
+    return str(REPO_ROOT / paths.iloc[0]) if len(paths) else None
 
 
 def likeness_text(similarity):
@@ -214,7 +239,9 @@ key = image_key(data)
 
 # --- Main area ---------------------------------------------------------------------------
 
-tab_explain, tab_triplet, tab_about = st.tabs(["🔍 Explanation", "🎨 Same photo, 3 versions", "ℹ️ About / data sources"])
+tab_explain, tab_triplet, tab_model, tab_about = st.tabs(
+    ["🔍 Explanation", "🎨 Same photo, 3 versions", "🧠 Inside the model", "ℹ️ About / data sources"]
+)
 
 with tab_explain:
     with st.spinner("Asking the model …"):
@@ -259,45 +286,70 @@ with tab_explain:
         )
         show_figure(top_guesses_figure(guesses, target))
 
-    target = st.radio(
-        "**Which guess should we explain?** The sections below show the explanation for this Pokémon.",
-        labels,
-        index=labels.index(target),
-        format_func=lambda label: f"{label} ({dict(guesses)[label]:.0%})",
-        horizontal=True,
-        key=target_key,
-    )
+    col_choice, col_picture = st.columns([3, 1])
+    with col_choice:
+        target = st.radio(
+            "**Which guess should we explain?** The sections below show the explanation for this Pokémon.",
+            labels,
+            index=labels.index(target),
+            format_func=lambda label: f"{label} ({dict(guesses)[label]:.0%})",
+            horizontal=True,
+            key=target_key,
+        )
+        st.caption("Compare the picture with your image: does the guess make sense?")
+    with col_picture:
+        # A picture of the selected Pokémon (starts with the top guess)
+        picture = pokemon_image(target)
+        if picture:
+            st.image(picture, caption=target, width=170)
+        else:
+            st.caption(f"**{target}** – no image of this Pokémon in the dataset.")
 
     st.divider()
     with st.spinner(f"Finding out where the model looks for '{target}' …"):
-        cam, occ, agree = compute_saliency(data, key, target)
-    opacity = st.slider(
-        "Heatmap strength – how strongly the colours cover your photo", 0.2, 0.9, 0.5, 0.05,
-        help="Only changes the drawing, not the result. Lower it to see the photo underneath better.",
-    )
-    col_cam, col_occ = st.columns(2)
-    with col_cam:
+        occ = compute_occlusion(data, key, target)
+    # Three rows spanning both halves, so the two images always start on the same line:
+    # 1) headings + explanations, 2) both sliders, 3) the two images
+    col_cam_text, col_occ_text = st.columns(2)
+    with col_cam_text:
         st.subheader("Where it looks")
         st.caption(
             f"Bright areas are the parts of the image that speak most for **{target}** inside the model "
-            "(method: Grad-CAM). Dark areas hardly matter for this answer."
+            "(method: Grad-CAM). Dark areas hardly matter for this answer. Colour scale: none → strong."
         )
-        fig, ax = plt.subplots(figsize=(5, 4.2))
-        show_saliency(img, cam, "grad_cam", ax=ax, alpha=opacity, title=f"Grad-CAM: {target} ({cam['probability']:.0%})")
-        fig.tight_layout()
-        show_figure(fig)
-    with col_occ:
+    with col_occ_text:
         st.subheader("Where hiding hurts")
         st.caption(
             f"We cover one square of the image at a time with grey and check how much **less sure** the model "
             f"becomes about {target} (method: occlusion). Bright = covering this part hurts the answer most."
         )
+    col_block, col_opacity = st.columns(2)
+    with col_block:
+        block = st.select_slider(
+            "Block of the model to look into", options=list(range(1, 13)), value=DEFAULT_BLOCK,
+            help="The model has 12 blocks. Block 10 is our default; the 'Inside the model' tab compares all blocks.",
+        )
+    with col_opacity:
+        opacity = st.slider(
+            "Heatmap strength – how strongly the colours cover your photo", 0.2, 0.9, 0.5, 0.05,
+            help="Only changes the drawing, not the result. Lower it to see the photo underneath better.",
+        )
+    cam = compute_cam(data, key, target, block)
+    agree = agreement(cam, occ)
+    col_cam, col_occ = st.columns(2)
+    with col_cam:
         fig, ax = plt.subplots(figsize=(5, 4.2))
-        show_saliency(img, occ, "occlusion", ax=ax, alpha=opacity, title=f"Occlusion: {target}")
+        show_saliency(img, cam, "grad_cam", ax=ax, alpha=opacity, bar_label=False,
+                      title=f"Block {block} · {target} ({cam['probability']:.0%})")
+        fig.tight_layout()
+        show_figure(fig)
+    with col_occ:
+        fig, ax = plt.subplots(figsize=(5, 4.2))
+        show_saliency(img, occ, "occlusion", ax=ax, alpha=opacity, bar_label=False, title=f"Hiding squares · {target}")
         fig.tight_layout()
         show_figure(fig)
     st.caption(
-        f"**Do both methods agree?** Agreement score {agree:.2f} (1 = same regions, 0 = unrelated). "
+        f"**Do both methods agree?** Agreement score for block {block}: {agree:.2f} (1 = same regions, 0 = unrelated). "
         "If they agree, the highlighted regions are more trustworthy. Covering a single square rarely changes "
         "the answer for real Pokémon – the model uses the whole figure."
     )
@@ -323,7 +375,8 @@ with tab_explain:
             "or legs; **late layers (9–12)** combine the parts into *which Pokémon is this?*. Slide to earlier "
             "layers to see which Pokémon look similar in colour and texture rather than in kind."
         )
-        st.caption("This is the typical picture for image models, not a strict rule for every layer.")
+        st.caption("This is the typical picture for image models, not a strict rule for every layer. In layers 1–2 "
+                   "all Pokémon look almost equally similar to the model, so the 'most similar' ones there are close to chance.")
     with st.spinner("Searching 2,503 Pokémon images …"):
         nearest = compute_neighbours(data, key, layer)
     fig, axes = plt.subplots(1, len(nearest) + 1, figsize=(2.4 * (len(nearest) + 1), 2.9))
@@ -380,7 +433,7 @@ with tab_triplet:
                 st.markdown(f"**{version_names.get(row['source_dataset'], row['source_dataset'])}**")
                 top_label, top_p = compute_top(member_data, member_key)[0]
                 st.markdown(f"Top guess: **{top_label}** ({top_p:.0%})")
-                member_cam, _, _ = compute_saliency(member_data, member_key, common)
+                member_cam = compute_cam(member_data, member_key, common, DEFAULT_BLOCK)
                 fig, ax = plt.subplots(figsize=(4, 3.6))
                 show_saliency(member_img, member_cam, "grad_cam", ax=ax, alpha=opacity,
                               title=f"Where it looks for {common} ({member_cam['probability']:.0%})", legend=False)
@@ -391,6 +444,62 @@ with tab_triplet:
                 st.caption("Most similar Pokémon: " + ", ".join(
                     f"{r.label} ({r.similarity:.2f})" for r in member_nearest.itertuples()))
                 st.image([str(REPO_ROOT / p) for p in member_nearest["image_path"]], width=90)
+
+
+with tab_model:
+    st.subheader(f"Inside the model – how does the answer '{target}' form?")
+    st.caption(f"Everything here refers to your image and the Pokémon selected above (**{target}**).")
+    with st.spinner("Looking into all 12 blocks …"):
+        layers = compute_layers(data, key, target)
+    reference = load_layer_reference()
+    nearest = layers["nearest"]
+    stable = nearest["stable_from"]
+
+    st.markdown("#### 1. How the model works")
+    show_figure(show_model_diagram(highlight_block=DEFAULT_BLOCK, stable_from=stable))
+    col_early, col_middle, col_late = st.columns(3)
+    col_early.markdown("**Early blocks (1–4)** react to simple, local things: colours, edges, fur or skin texture.")
+    col_middle.markdown("**Middle blocks (5–8)** combine these into parts: horns, eyes, legs, wings.")
+    col_late.markdown("**Late blocks (9–12)** combine the parts into *which Pokémon is this?*; the summary after "
+                      "block 12 is turned into probabilities for all 1,025 Pokémon.")
+    st.caption("This is the typical picture for image models, not a strict rule for every block. The image is cut "
+               "into 196 squares (patches) of 16 × 16 pixels; every block lets all patches exchange information.")
+
+    st.markdown("#### 2. Where each block looks")
+    st.caption(f"Grad-CAM for **{target}** in every block. Early blocks often light up small details everywhere; "
+               f"later blocks focus on the parts that decide the answer. Block {DEFAULT_BLOCK} (framed) is the default "
+               "in the Explanation tab.")
+    show_figure(show_block_maps(img, layers["blocks"], alpha=opacity, highlight_block=DEFAULT_BLOCK))
+
+    st.markdown("#### 3. Which block gives the most trustworthy map?")
+    col_agree, col_outlier = st.columns(2)
+    with col_agree:
+        show_figure(show_block_agreement(layers["agreement"], reference, highlight_block=DEFAULT_BLOCK))
+        st.caption(
+            "How well each block's map agrees with 'where hiding hurts' (1 = same regions). Blue: your image; grey: "
+            "median and middle half over our 25 gallery images. **Honest reading:** blocks 3–11 agree similarly "
+            "(block 8 slightly highest); the first blocks and the last block agree clearly less. We use block 10 by "
+            "default because 'this looks like that' matches meaningful parts there (horn ↔ horn). Agreement shows "
+            "where our *explanation* is trustworthy – it does **not** prove that the model decides in that block."
+        )
+    with col_outlier:
+        show_figure(show_outlier_profile(layers["outliers"], reference))
+        st.caption(
+            "In the middle of the model a few patches get extreme values – up to ~35× a typical patch, strongest "
+            "around layers 6–8. Such 'outlier tokens' are a known effect in Vision Transformers and often sit on "
+            "unimportant background; they can make some blocks' maps noisy. This is a measurement, not a full explanation."
+        )
+
+    st.markdown(f"#### 4. When does it become {nearest['prediction']}?")
+    if stable:
+        st.markdown(f"From **layer {stable}** on, the most similar Pokémon image is already **{nearest['prediction']}** "
+                    "– the model's final answer (framed in orange).")
+    else:
+        st.markdown(f"The most similar Pokémon never settles on the final answer **{nearest['prediction']}** – the "
+                    "model stays unsure all the way through.")
+    show_figure(show_nearest_per_layer(nearest, REPO_ROOT))
+    st.caption("The most similar Pokémon image at each layer. In the first layers all Pokémon look almost equally "
+               "similar to the model (faded: 'all Pokémon look alike here'), so the 'most similar' one is close to chance.")
 
 
 with tab_about:

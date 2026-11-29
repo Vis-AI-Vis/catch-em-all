@@ -58,7 +58,7 @@ Notebooks live in the repo root and import from `src` directly (`from src.pokemo
 - Caching:
   - `st.cache_resource` holds the model (weights frozen with `requires_grad_(False)`, which saves ≈ 0.9 GB in Grad-CAM) and a `PokemonBank`.
   - `st.cache_data` holds the per-image results, keyed by the image's SHA1 hash.
-- Batches of 8 keep memory down. The measured peak is ≈ 1.5 GB per session.
+- Batches of 8 keep memory down. The measured peak is ≈ 1.9 GB per session (≈ 1.5 GB without the 'Inside the model' tab).
 - Test headless with `streamlit.testing.v1.AppTest`; it supports `file_uploader(...).upload(name, bytes, mime)`.
 
 ## Architecture
@@ -73,7 +73,7 @@ Notebooks live in the repo root and import from `src` directly (`from src.pokemo
 - `src/visualisation.py`: confidence-vs-entropy plots, static (matplotlib) and interactive/filterable (plotly HTML), plus `show_image_grid` for thumbnails.
 - `src/gallery.py` (Phase II): the representative gallery. It proposes candidates from the cached predictions (no model needed), turns the chosen images into manifest rows (`entry`, `triplet_entries`), handles the manifest (`save_manifest`/`load_manifest`), copies the images (`build_gallery`), and loads them with `GalleryDataset`, which returns `(pixel_values, idx)` and has a `meta(idx)` accessor for the manifest row. This module self-contains its path constants and does not import the model.
 - `src/explain_saliency.py` (Phase II, "where does it look"): `grad_cam` and `occlusion` return plain dicts (`map` at image size, `grid`, `label`, `probability`). `agreement` gives the Spearman correlation between the two. Defaults were chosen by testing on the gallery:
-  - Grad-CAM: **block 10 (`layer=-3`), token-wise weighting** (gradient × activation per patch). Classic Grad-CAM on the last block is dominated by background artefact tokens.
+  - Grad-CAM: **block 10 (`layer=-3`), token-wise weighting** (gradient × activation per patch). Classic Grad-CAM on the last block marks mostly background. Block 10 is *not* uniquely best: over all 12 blocks, blocks 3–11 agree similarly with occlusion (block 8 slightly highest, 0.52 vs. 0.42; spreads overlap), and the first blocks and the last block are clearly worse. Block 10 is kept because region matches pair meaningful parts there. Don't claim "block 10 agrees best".
   - Occlusion: **64 px regions, stride 32, mean fill, log-probability drop**. The probability saturates at high confidence; a white fill is not neutral, since Pokémon images have white backgrounds.
   - Forward hooks must return `None`, otherwise they replace the layer output. In transformers 5 the blocks are at `model.vit.layers` (older versions: `model.vit.encoder.layer`); use `encoder_blocks(model)`.
 - `src/explain_examples.py` (Phase II, "what does it see"):
@@ -82,6 +82,12 @@ Notebooks live in the repo root and import from `src` directly (`from src.pokemo
   - `neighbours`: cosine kNN over the Pokémon dataset. It takes `bank=` (default: the local bank) and excludes the query by `exclude_path` and by near-identical similarity.
   - `region_matches` ("this looks like that"): patch tokens at block 10. The default region is the Grad-CAM argmax, and white background patches are skipped. It searches the nearest neighbours plus all images of the top-3 classes.
   - `explain_image`: computes everything for one image. The plots are in `src/visualisation.py` (`show_saliency`, `show_saliency_row`, `show_neighbours`, `show_region_matches`, `show_explanation`).
+- `src/explain_layers.py` (Phase II, "inside the model"):
+  - `grad_cam_all_blocks`: 12 maps from one backward pass; block 10 is identical to `grad_cam(layer=-3)`. It costs ≈ 0.4 GB extra peak memory.
+  - `agreement_per_block`, `outlier_profile`: patch-token norms; outliers peak around layers 6–8.
+  - `nearest_per_layer`: includes the "stable from layer" rule. In layers 1–2, *all* Pokémon are ≈ 0.99 similar, so similarities are only comparable within a layer; `stands_out` marks layers where the nearest exceeds the median by ≥ 0.02.
+  - `analyse_layers` bundles all of the above.
+  - `layer_reference()` computes the gallery reference, stored in `assets/dashboard/layer_reference.json`.
 - Phase II notebook figures saved to disk go to `output/phase2_explanations/`. Keep large figure loops out of the notebook output (`show_explanation(..., show=False)`), so the notebook stays small enough for git.
 
 ### Data and caching

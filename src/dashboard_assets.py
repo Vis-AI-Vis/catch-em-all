@@ -9,6 +9,7 @@ assets/dashboard/ (committed, derived data only - no Pokémon artwork):
 - gallery/                the animal photos of the gallery (Pokémon controls are loaded
                           from the Kaggle download instead)
 - meta.json               model id, dataset, creation date
+- layer_reference.json    gallery medians per block for the "Inside the model" view
 
 The Pokémon images come from the original Kaggle dataset at runtime (pokemon_image_root()).
 Create/refresh the bundle with: python -m scripts.export_dashboard_assets
@@ -76,6 +77,25 @@ def export_assets(model, image_processor, manifest, out_dir=ASSETS_DIR):
 
 
 # --- Loading (dashboard) ----------------------------------------------------------------
+
+
+def export_layer_reference(model, image_processor, out_dir=ASSETS_DIR):
+    """Write layer_reference.json (gallery medians for the "Inside the model" view) from the
+    gallery images already in the bundle. Does not touch the large embeddings file."""
+    from src.explain_layers import layer_reference
+
+    out_dir = Path(out_dir)
+    gallery = load_gallery(LOCAL_POKEMON_DIR if LOCAL_POKEMON_DIR.is_dir() else pokemon_image_root(), out_dir)
+    reference = layer_reference(model, image_processor, list(gallery["path"]))
+    reference["created"] = date.today().isoformat()
+    path = out_dir / "layer_reference.json"
+    path.write_text(json.dumps(reference, indent=1))
+    return path
+
+
+def load_layer_reference(assets_dir=ASSETS_DIR):
+    path = Path(assets_dir) / "layer_reference.json"
+    return json.loads(path.read_text()) if path.exists() else None
 
 
 def pokemon_image_root(prefer_local=True):

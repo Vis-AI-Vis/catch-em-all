@@ -86,8 +86,11 @@ def grad_cam(
            tokens with very large activations dominate the map (a known ViT artefact).
     weighting: "token" (default): gradient x activation summed per patch;
                "channel_mean": classic Grad-CAM, one weight per channel (mean gradient).
-    On the gallery, token weighting at block 10 agreed best with occlusion
-    (median Spearman 0.42 vs. 0.25 for classic Grad-CAM on the last block).
+    On the gallery, token weighting at block 10 agrees better with occlusion than classic
+    Grad-CAM on the last block (median Spearman 0.42 vs. 0.25). Comparing all 12 blocks
+    (src/explain_layers.py), blocks 3-11 agree similarly (block 8 slightly highest, 0.52);
+    the first blocks and the last block are clearly worse. Block 10 stays the default because
+    "this looks like that" matches meaningful parts there.
 
     target: None (top-1 class), a Pokémon name or a class id
     Returns a dict with "map" (image height x width, values in [0, 1]), "grid" (14 x 14,
