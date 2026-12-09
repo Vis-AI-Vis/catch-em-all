@@ -2,41 +2,76 @@
 
 **Phase II AI team: Christopher Fichtel and Tianxiang Guo**
 
-We used AI mainly to turn our own ideas into working code and to test whether those ideas were technically and visually convincing. The research questions came from Phase I and from explanation and visualisation methods discussed in the lectures, not from AI alone. Typical prompts asked for an OpenSpec plan, reusable implementation modules, a Grad-CAM and occlusion analysis, nearest-neighbour explanations, a layer-wise dashboard, or a short first presentation draft. We reviewed all generated code and figures and kept the parts that fit our research questions.
+We used generative AI mainly to turn our own research ideas into working code, explore alternative visualisation designs and test whether the resulting explanations were technically and visually convincing. Our research questions were motivated by Phase I observations of confident out-of-distribution (OOD) predictions and by explanation methods discussed in the lectures. In particular, we wanted to understand which visual regions support a prediction, how representations and visual evidence change across transformer blocks, and why some individual animals receive exceptionally high confidence for a particular Pokémon.
 
 ## How AI influenced our decisions
 
-The Phase II process was a sequence of proposals, implementation and human review. AI helped us create the representative gallery, Grad-CAM and occlusion, the embedding cache, region matching and the Streamlit dashboard. It also showed us alternative implementations much faster than manual coding would have allowed.
+### Local explanations and internal representations
 
-Some suggestions were accepted. The split into the questions “where does it look?”, “what does it see?” and “how does the answer develop across layers?” became the structure of our notebook and dashboard. Token-wise Grad-CAM weighting and mean-colour occlusion were also kept after testing produced more informative maps. The same was true for block 10 as a practical default for patch-region matching, caching per image and block to make the dashboard responsive, and moving sliders next to the visualisations they controlled.
+Christopher's work focused on individual-image explanations and model representations. AI helped create the representative gallery, Grad-CAM and occlusion analyses, embedding cache, nearest-neighbour retrieval, patch-region matching and interactive Streamlit dashboard. Typical prompts requested an OpenSpec plan, reusable implementation modules, an upload-and-explore dashboard and comparisons across all transformer blocks.
 
-Other suggestions were modified or rejected. Our first probability-drop and white-fill occlusion design produced nearly flat maps for highly confident predictions, so we changed it to log-probability drop and mean-colour filling. The initial claim that block 10 was the “best” transformer block was rejected after a 12-block comparison showed that several neighbouring blocks agreed similarly with occlusion. Block 10 was therefore retained only as a useful default. Early-layer nearest-neighbour results were not presented as meaningful findings because nearly every Pokémon was equally similar. We also removed redundant plots when they did not reveal a distinct finding.
+We accepted the structure of “where does it look?”, “what does it see?” and “how does the answer develop across layers?”. Token-wise Grad-CAM weighting, mean-colour occlusion, caching and moving sliders next to their visualisations were retained after testing. Block 10 was used as a practical default for region matching, not as a universally optimal layer.
 
-AI also prepared an initial draft of the presentation instructions and slide structure. We used this as a starting point, but then manually shortened it, corrected overconfident claims, selected the strongest figures and adapted the final storyline.
+Other suggestions required correction. The initial probability-drop and white-fill occlusion design produced nearly flat maps for highly confident predictions; we switched to log-probability drop and mean-colour filling. A comparison across 12 blocks showed that neighbouring blocks had similar agreement with occlusion, so we rejected the claim that block 10 was the best block. Early-layer nearest-neighbour results were also difficult to interpret because many Pokémon had very similar representations at these layers.
 
-Important prompts included requests to “open the black box” with Grad-CAM and occlusion, to build an upload-and-explore dashboard, to compare all transformer blocks instead of only a few, to explain why block 10 was used, and to revise the final presentation after direct feedback. We also gave short correction prompts such as “the maps are flat,” “the sliders belong next to their sections,” “the early-layer result is misleading,” “finish the remaining tasks,” and “make the presentation shorter.” These prompts changed both implementation and interpretation.
+### From local explanations to global visual evidence
+
+Tianxiang extended the existing dashboard to explore recurring visual evidence across images rather than adding more individual-image explanations. AI initially suggested neuron-level exploration and averaged attribution heatmaps. We rejected these designs because they were too detailed for the research question or difficult to interpret across images with different poses and shapes.
+
+Through iterative feedback, we developed **Global Visual Evidence**, which compares high-confidence animal images with reference Pokémon for their predicted classes. Numbered red boxes highlight the highest-ranked positive token-wise gradient × activation contributions to the target logit. The same image pairs can be inspected across the 12 transformer blocks, with an adjustable number of marked patches. The data loader was changed to read the existing species-labelled foreground images directly, without repeating background removal. A separate low-confidence gallery was removed because it did not provide a sufficiently useful comparison for this question.
+
+### Exceptional confidence within a species
+
+Tianxiang proposed a second global investigation: find cases where most animals of a species have low predicted probability for a particular Pokémon, but a small number have exceptionally high probability for that same class.
+
+The first AI-generated implementation counted rare Top-1 labels, which did not answer this question. After human correction, the implementation was revised to use full class probability vectors and compare the same target Pokémon probability across the species. The resulting **Exceptional Confidence** view compares an exceptional animal, a correctly classified reference Pokémon and a typical animal of the same species selected near the median target probability. All three are explained with respect to the same target class, and the block selector supports layer-wise comparison. AI also helped implement a marked-patch masking test with random-patch controls as an optional sensitivity check.
+
+The initial screening thresholds returned zero eligible cases despite the dataset scan being complete. We examined the filtering criteria and discussed relaxing them. A later dashboard run displayed three eligible exceptional images. For example, one of 90 rabbits received 84.3% probability for Piloswine, whereas the median target probability among the remaining rabbits was 0.04%. One of 90 dogs received 82.9% probability for Mightyena, compared with a remaining-sample median of 0.78%. These are dataset-relative candidates for further explanation, not evidence that any particular visual feature caused the predictions. A ranking-based alternative was discussed but was not confirmed as implemented.
+
+We also considered combining an animal and a Pokémon into a single input. We decided not to pursue this experiment because the model is a single-label classifier and a composite input would introduce additional changes in scale, position and composition, making interpretation less direct.
+
+### Presentation and communication
+
+AI helped draft the presentation structure, shorten Phase I and organise Phase II around research questions followed by interactive dashboard demonstrations. We used these drafts as starting points, selected relevant figures, corrected unsupported interpretations and removed redundant material. We preferred a question-driven narrative over a catalogue of dashboard functions.
+
+## Representative prompts and feedback
+
+The following examples combine prompts from both members. Some are condensed or translated rather than verbatim quotations.
+
+- Open the black box with Grad-CAM and occlusion, and build an interactive dashboard for uploaded images.
+- Compare all transformer blocks and explain why block 10 is used.
+- The maps are flat; the sliders belong next to their corresponding visualisations; the early-layer result is misleading.
+- Extend the local analysis to multiple animal–Pokémon pairs. Show important patches side by side and let us change the transformer block.
+- Use the existing classified foreground images. Do not remove the background again.
+- Find animals with exceptionally high confidence for a fixed Pokémon compared with other animals of the same species, rather than simply finding rare Top-1 predictions.
+- Compare blocks 6 and 10 and identify possible recurring visual structures without overstating the evidence.
+- Shorten the presentation and organise the dashboard demonstrations around the research questions.
 
 ## Failures and limitations
 
-The main failure pattern was that AI could produce plausible code or text that looked convincing but was not sufficiently supported. It sometimes made strong claims from limited evidence, for example that a particular block or feature was optimal or decisive. It could also implement something technically but miss the visual or analytical purpose, as happened with flat occlusion maps, background-dominated region matches and unclear dashboard layouts.
+AI sometimes produced plausible-looking code or interpretations that were not sufficiently supported. Local-analysis implementation problems included an incorrect forward hook that disturbed the model output, incorrect image-grid assumptions, notebook conflicts with an open VS Code copy, flat occlusion maps and background-dominated region matches. In the global analysis, the initial neuron-level and averaged-heatmap designs did not fit the visual task, while the initial outlier definition and overly restrictive thresholds failed to address or reveal the intended cases.
 
-Implementation failures included an incorrect forward hook that disturbed the model output, incorrect image-grid assumptions and notebook conflicts with an open VS Code copy. These issues showed that generated code must be run and that visual output must be checked. AI could also add unnecessary detail or alternative methods without deciding whether they were relevant to the presentation.
+AI also occasionally treated a particular layer or visual feature as decisive based on limited evidence. We therefore distinguished visual observations from hypotheses. Highlighted regions are attribution estimates, not literal attention or causal proof. A fixed number of marked patches does not establish that attribution becomes more concentrated in later layers. Masking changes the input and should be interpreted as a sensitivity check, not definitive causal evidence. Reference selection, the displayed examples and the outlier thresholds can also influence the patterns observed.
 
-Human intervention was therefore important in defining the texture-versus-shape hypothesis, selecting gallery examples, judging the evidence, correcting unsupported claims and deciding what to omit. We remained responsible for the methodology and interpretation; AI was a tool for implementation and verification, not an independent analyst.
+Human intervention was particularly important when defining the texture-versus-shape hypothesis, selecting examples, rejecting unhelpful visualisations, correcting the fixed-target outlier definition, interpreting results and choosing presentation priorities. We remained responsible for methodology and interpretation; AI was a tool for implementation and exploration, not an independent authority on our findings.
 
 ## Emerging best practices
 
-Effective use of AI developed through short, specific feedback. Prompts such as “the maps are flat,” “the slider belongs next to the neighbours,” or “the early-layer result is misleading” led to better corrections than vague requests for a complete result. We also found it useful to ask for alternatives, test them on real examples and verify numerical or visual claims before keeping them.
+- Start with human-defined research questions and hypotheses rather than asking AI to generate more features.
+- Specify data sources, comparison groups, target classes and intended interactions before implementation.
+- Use AI to implement and compare alternatives, but test generated code on actual data and inspect the visual outputs.
+- Give short, specific feedback and request corrections instead of accepting the first implementation.
+- Verify numerical and visual claims, distinguish observations from hypotheses and avoid unsupported causal interpretations.
+- Keep a chronological record of prompts, decisions and failures.
+- Remove redundant visualisations and stop adding features when the research questions are adequately addressed.
+- Manually review AI-generated documentation and presentation text.
 
-Our emerging best practices are:
+Overall, AI was most useful for rapid implementation, debugging support and iterative visualisation design. It enabled us to extend individual-image analysis into an interactive, cross-layer and within-species investigation. It was less reliable for methodological judgement, interpretation and deciding which results deserved presentation time. Human feedback and verification were essential throughout.
 
-- Start with human-defined questions and hypotheses.
-- Use AI to implement and compare alternatives, not to decide the final meaning.
-- Inspect the code, numbers and images produced by AI rather than trusting the narrative alone.
-- Give concrete feedback and request corrections rather than accepting the first implementation.
-- Keep a chronological record of prompts and decisions, including failures.
-- Avoid strong claims unless the evidence supports them.
-- Stop once the project has enough clear, distinct findings instead of generating more plots unnecessarily.
-- Manually review and refine AI-generated documentation and presentation text.
+## Detailed records and scope
 
-Overall, AI was most useful for rapid implementation and iteration. It saved substantial coding time and made it possible to build an explorable dashboard alongside our static analysis. It was least reliable for methodological judgement and presentation priority, so we kept final control of the questions, evidence and conclusions. The detailed chronology and additional examples are recorded in `docs/ai-interaction-log.md`.
+- Christopher's detailed chronology and additional examples: `docs/ai-interaction-log.md` (as referenced in the original team summary).
+- Tianxiang's condensed interaction record: `ai-interactions/phase2-global-dashboard.md` (to be included in the repository).
+
+This summary combines the AI-assisted pair's Phase II experiences. The final GenAI reflection should additionally integrate the Phase I reflection and a comparison with the human-only pair based on their actual research methods and findings. This document does not claim that one pair performed better than the other.
+
