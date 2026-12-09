@@ -51,10 +51,12 @@ In Phase II we open the black box: *where* does the model look, *what* does it c
 
 - **`notebooks/phase2/analysis.ipynb`** – the Phase II AI-assisted analysis notebook: representative gallery, Grad-CAM and occlusion ("where it looks"), nearest Pokémon images and "this looks like that" ("what it sees"), and the "Inside the model" view across all 12 blocks.
 - **`dashboard.py`** – an interactive Streamlit dashboard: upload a photo (or pick a gallery example) and explore the model's top guesses, where it looks, where hiding hurts, the most similar Pokémon, the same photo in three versions, and what happens inside the model.
+  - **Global Representation Explorer** – compares visual evidence across multiple animal and Pokémon images at different transformer blocks.
+  - **Exceptional Confidence within a Species** – investigates unusually high-confidence predictions by comparing exceptional animals, typical animals from the same species, and reference Pokémon for the same target class.
 
 ### Run the dashboard
 
-No datasets and no precomputation needed – only Python 3.11:
+The local analysis features require no additional manually downloaded datasets or precomputation. The global analysis features require the additional animal dataset described below. To set up the dashboard with Python 3.11:
 
 ```bash
 git clone git@github.com:Vis-AI-Vis/catch-em-all.git
@@ -66,9 +68,29 @@ streamlit run dashboard.py                # opens http://localhost:8501
 
 - The first start downloads the model (≈ 330 MB, Hugging Face) and the Pokémon images (≈ 60 MB, Kaggle, no login) once; later starts are fast.
 - The precomputed Pokémon representations come with the repository (`assets/dashboard/`, derived data only, no Pokémon artwork).
-- Runs on CPU; needs ≈ 2 GB RAM. Each new image takes ≈ 3 s.
+- The original local analysis runs on CPU; needs ≈ 2 GB RAM. Each new image takes ≈ 3 s. Global analysis may require additional processing time and storage.
 
 Details, including deploying the dashboard on Streamlit Community Cloud: [`docs/dashboard.md`](docs/dashboard.md).
+
+### Additional dataset for global analysis
+
+The Global Representation Explorer and Exceptional Confidence analysis require background-removed animal images organized by species. Due to its size (approximately 2 GB), this prepared dataset is not included in the repository.
+
+- **Download:** [INSERT DATASET DOWNLOAD URL HERE]
+- **Extraction path (relative to the repository root):** `assets/animal/fg_classified/`
+
+The extracted directory should have the following structure:
+
+```text
+assets/animal/fg_classified/
+├── cat/
+├── dog/
+├── rabbit/
+├── cattle/
+└── ...
+```
+
+Make sure that the species-specific subfolders are directly inside `fg_classified/`, without an extra nested `fg_classified/` directory. After extracting the dataset, start the dashboard using the commands above. The dataset is needed for the global analysis features, not the original single-image analysis.
 
 ### Run the notebook
 
@@ -120,7 +142,10 @@ catch-em-all/
 │   ├── gallery.py                      # Phase II representative examples
 │   ├── explain_saliency.py             # Phase II: Grad-CAM and occlusion
 │   ├── explain_examples.py             # Phase II: neighbours and region matches
-│   └── explain_layers.py               # Phase II: layer and transformer analysis
+│   ├── explain_layers.py               # Phase II: layer and transformer analysis
+│   ├── global_attribution.py           # Phase II: global attribution analysis
+│   ├── global_dashboard.py             # Phase II: global analysis interface
+│   └── visual_evidence.py              # Phase II: visual evidence comparison
 ├── scripts/                            # Data exports and presentation figure generation
 ├── dashboard.py                        # Phase II interactive dashboard
 ├── docs/
@@ -130,17 +155,18 @@ catch-em-all/
 │   └── dashboard.md                    # Dashboard setup and deployment guide
 ├── openspec/                           # Phase II implementation plans and archived changes
 ├── assets/dashboard/                   # Committed, derived dashboard data
+├── assets/animal/fg_classified/         # External dataset (not tracked by Git)
 ├── data/                               # Tracked manifest and annotations
 ├── PhaseII_AI_INTERACTION_SUMMARY.md   # Phase II AI-collaboration summary for the final reflection
 └── requirements.txt
 ```
 
-`images/`, `models/`, `predictions/`, `output/`, and `presentation_figures/` are generated or local data and are intentionally excluded from the Git repository.
+`images/`, `models/`, `predictions/`, `output/`, and `presentation_figures/` are generated or local data and are intentionally excluded from the Git repository. The external dataset at `assets/animal/fg_classified/` is also excluded.
 
 ### Phase and AI-guided separation
 
 - **Phase I – non-AI analysis:** notebook work in `notebooks/phase1/`. It measures confidence, entropy, confident mistake pairs, background removal and cartoonization.
-- **Phase II – AI-assisted analysis:** notebook and dashboard work in `notebooks/phase2/` and the `explain_*` modules in `src/`. It investigates *where* the model looks, *what* it considers similar and *how* the answer develops across layers.
+- **Phase II – AI-assisted analysis:** notebook and dashboard work in `notebooks/phase2/`, the `explain_*` modules in `src/`, and the global analysis modules `global_attribution.py`, `global_dashboard.py` and `visual_evidence.py`. It investigates *where* the model looks, *what* it considers similar and *how* the answer develops across layers.
 - **Human-only and AI-assisted team roles:** team roles should be recorded separately below this section for each phase. The two team directions remain comparable even though they use different methods and workflows.
 
 ### Team roles by phase
