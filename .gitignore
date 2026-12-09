@@ -14,3 +14,10 @@ venv/
 
 # Presentation figures contain Pokémon artwork and are not redistributed via git
 /presentation_figures/
+
+# Phase I pipeline (src/catch_em_all) outputs and tooling
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+/outputs/
+/work/
