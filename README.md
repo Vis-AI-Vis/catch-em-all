@@ -6,6 +6,16 @@ Our goal is to visually analyze model confidence and entropy in Phase I to ident
 
 *Pokemon Dataset:* https://www.kaggle.com/datasets/hlrhegemony/pokemon-image-dataset
 
+The Dataset ca be downloaded via the following commands:
+```python
+import kagglehub
+
+# Download latest version
+path = kagglehub.dataset_download("hlrhegemony/pokemon-image-dataset")
+
+print("Path to dataset files:", path)
+```
+
 OOD Datasets - a set of real world animals:
 *Animal Image Dataset (Zooming in on Wildlife: 5400 Animal Images Across 90 Diverse Classes)*: https://www.kaggle.com/datasets/iamsouravbanerjee/animal-image-dataset-90-different-animals/data 
 
@@ -19,3 +29,106 @@ Model:
 Depending on our findings, we will also compare it with the original pretrained base model (google/vit-base-patch16-224) without Pokémon fine-tuning, particularly in Phase II to investigate how fine-tuning warps the representation space and at which layer a real-world animal shifts from a biological representation to a Pokémon misidentification.
 •    Model checkpoints: https://huggingface.co/imzynoxprince/pokemons-image-classifier-gen1-gen9
 •    Base model: https://huggingface.co/google/vit-base-patch16-224
+---
+
+## Phase II – Explaining the model
+
+In Phase II we open the black box: *where* does the model look, *what* does it consider similar, and *in which layer* does a real animal turn into a Pokémon? The results are in two places:
+
+- **`notebooks/phase2/analysis.ipynb`** – the Phase II AI-assisted analysis notebook: representative gallery, Grad-CAM and occlusion ("where it looks"), nearest Pokémon images and "this looks like that" ("what it sees"), and the "Inside the model" view across all 12 blocks.
+- **`dashboard.py`** – an interactive Streamlit dashboard: upload a photo (or pick a gallery example) and explore the model's top guesses, where it looks, where hiding hurts, the most similar Pokémon, the same photo in three versions, and what happens inside the model.
+
+### Run the dashboard
+
+No datasets and no precomputation needed – only Python 3.11:
+
+```bash
+git clone git@github.com:Vis-AI-Vis/catch-em-all.git
+cd catch-em-all
+git checkout chris/phase2-analysis        # until merged into main
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run dashboard.py                # opens http://localhost:8501
+```
+
+- The first start downloads the model (≈ 330 MB, Hugging Face) and the Pokémon images (≈ 60 MB, Kaggle, no login) once; later starts are fast.
+- The precomputed Pokémon representations come with the repository (`assets/dashboard/`, derived data only, no Pokémon artwork).
+- Runs on CPU; needs ≈ 2 GB RAM. Each new image takes ≈ 3 s.
+
+Details, including deploying the dashboard on Streamlit Community Cloud: [`docs/dashboard.md`](docs/dashboard.md).
+
+### Run the notebook
+
+The notebook needs the local datasets under `images/` (see the dataset links above) and the Phase I predictions under `predictions/`:
+
+```bash
+source .venv/bin/activate                 # same environment as above
+python -m src.pokemon_classifier          # Phase I predictions (cached in predictions/)
+```
+
+Then open `phase2_analysis_AI.ipynb` in VS Code and select this environment as kernel (`ipykernel` is included). To use the browser-based Jupyter instead, run `pip install notebook` once and then `jupyter notebook phase2_analysis_AI.ipynb`.
+
+The gallery of example images is defined in `data/phaseII_representatives.csv` and rebuilt automatically into `images/phaseII_representatives/` by the notebook.
+
+### Further documentation
+
+- `openspec/` – planned and implemented changes (proposals, designs, tasks) and the resulting specifications.
+- `docs/ai-interaction-log.md` – detailed chronological log of the collaboration with the AI agent (Phase II was developed with AI assistance).
+- [`PhaseII_AI_INTERACTION_SUMMARY.md`](PhaseII_AI_INTERACTION_SUMMARY.md) – concise summary of the AI collaboration, including useful results, failed attempts and human intervention.
+- Refresh the dashboard's data bundle (only needed if the model or the gallery changes): `python -m scripts.export_dashboard_assets`.
+
+### Credits
+
+Pokémon images: [Pokémon Image Dataset](https://www.kaggle.com/datasets/hlrhegemony/pokemon-image-dataset) (hlrhegemony, Kaggle). Animal photos: [Animal Image Dataset](https://www.kaggle.com/datasets/iamsouravbanerjee/animal-image-dataset-90-different-animals) (Kaggle) and AM-2k (MIT license; Li, Zhang, Maybank, Tao: *Bridging Composite and Real: Towards End-to-end Deep Image Matting*, IJCV 2021). Model: [skshmjn/Pokemon-classifier-gen9-1025](https://huggingface.co/skshmjn/Pokemon-classifier-gen9-1025). Pokémon and all related names and images are © Nintendo / Creatures Inc. / Game Freak; this is a non-commercial university project.
+
+---
+
+## Repository structure
+
+The repository separates the two project phases and the two team directions:
+
+```text
+catch-em-all/
+├── notebooks/
+│   ├── phase1/                         # Human-only analysis and Phase I results
+│   │   ├── analysis.ipynb
+│   │   ├── preliminary_foreground_analysis.ipynb
+│   │   └── results.ipynb
+│   └── phase2/                         # AI-assisted black-box analysis
+│       └── analysis.ipynb
+├── src/                                # Reusable project code
+│   ├── pokemon_classifier.py           # Shared model and prediction pipeline
+│   ├── data.py / preprocessing.py      # Dataset loading and transformations
+│   ├── gallery.py                      # Phase II representative examples
+│   ├── explain_saliency.py             # Phase II: Grad-CAM and occlusion
+│   ├── explain_examples.py             # Phase II: neighbours and region matches
+│   └── explain_layers.py               # Phase II: layer and transformer analysis
+├── scripts/                            # Data exports and presentation figure generation
+├── dashboard.py                        # Phase II interactive dashboard
+├── docs/
+│   ├── presentation/                   # Presentation outline, instructions and figures
+│   ├── team/                           # Team and workload metadata
+│   ├── ai-interaction-log.md           # AI-assisted Phase II interaction log
+│   └── dashboard.md                    # Dashboard setup and deployment guide
+├── openspec/                           # Phase II implementation plans and archived changes
+├── assets/dashboard/                   # Committed, derived dashboard data
+├── data/                               # Tracked manifest and annotations
+├── PhaseII_AI_INTERACTION_SUMMARY.md   # Phase II AI-collaboration summary for the final reflection
+└── requirements.txt
+```
+
+`images/`, `models/`, `predictions/`, `output/`, and `presentation_figures/` are generated or local data and are intentionally excluded from the Git repository.
+
+### Phase and AI-guided separation
+
+- **Phase I – non-AI analysis:** notebook work in `notebooks/phase1/`. It measures confidence, entropy, confident mistake pairs, background removal and cartoonization.
+- **Phase II – AI-assisted analysis:** notebook and dashboard work in `notebooks/phase2/` and the `explain_*` modules in `src/`. It investigates *where* the model looks, *what* it considers similar and *how* the answer develops across layers.
+- **Human-only and AI-assisted team roles:** team roles should be recorded separately below this section for each phase. The two team directions remain comparable even though they use different methods and workflows.
+
+### Team roles by phase
+
+- **Phase II – AI-assisted pair:** Christopher Fichtel and Tianxiang Guo. Their reflection and interaction documentation are kept in `PhaseII_AI_INTERACTION_SUMMARY.md` and `docs/ai-interaction-log.md`.
+- **Phase II – human-only pair:** Thomas Hartmann and Muhid Syed Muhammad.
+
+- **Phase I, human-only:** Tianxiang Guo, Christopher Fichtel
+- **Phase I, AI-assisted:** Thomas Hartmann, Muhid Syed Muhammad
