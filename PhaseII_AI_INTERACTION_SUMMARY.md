@@ -1,5 +1,7 @@
 # Summary of our AI-assisted Phase II work
 
+**Phase II AI team: Christopher Fichtel and Tianxiang Guo**
+
 We used AI mainly to turn our own ideas into working code and to test whether those ideas were technically and visually convincing. The research questions came from Phase I and from explanation and visualisation methods discussed in the lectures, not from AI alone. Typical prompts asked for an OpenSpec plan, reusable implementation modules, a Grad-CAM and occlusion analysis, nearest-neighbour explanations, a layer-wise dashboard, or a short first presentation draft. We reviewed all generated code and figures and kept the parts that fit our research questions.
 
 ## How AI influenced our decisions
