@@ -1,0 +1,14 @@
+# Phase I pipeline (src/catch_em_all, tests) - original requirements from syed/phase1-ai-analysis.
+# The dashboard uses requirements.txt; install this only for the Phase I pipeline: pip install -r requirements-phase1.txt
+torch==2.5.1
+transformers==4.46.3
+safetensors==0.4.5
+numpy==1.26.4
+pandas==2.2.3
+Pillow==11.0.0
+matplotlib==3.9.2
+seaborn==0.13.2
+scikit-learn==1.5.2
+tqdm==4.67.1
+gdown==5.2.0
+pytest==8.3.3
