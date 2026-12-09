@@ -26,6 +26,7 @@ from PIL import Image, UnidentifiedImageError
 from src.dashboard_assets import load_bank, load_gallery, load_layer_reference, load_meta, missing_images, pokemon_image_root
 from src.explain_examples import FINAL_LAYER, neighbours, region_matches
 from src.explain_layers import analyse_layers
+from src.global_dashboard import render_global_attribution
 from src.explain_saliency import agreement, grad_cam, occlusion, preprocess, top_k
 from src.visualisation import (
     INK, SERIES_COLOURS, show_block_agreement, show_block_maps, show_model_diagram, show_nearest_per_layer,
@@ -243,8 +244,8 @@ key = image_key(data)
 
 # --- Main area ---------------------------------------------------------------------------
 
-tab_explain, tab_triplet, tab_model, tab_about = st.tabs(
-    ["🔍 Explanation", "🎨 Same photo, 3 versions", "🧠 Inside the model", "ℹ️ About / data sources"]
+tab_explain, tab_triplet, tab_model, tab_global, tab_about = st.tabs(
+    ["🔍 Explanation", "🎨 Same photo, 3 versions", "🧠 Inside the model", "🌍 Global Evidence & Outliers", "ℹ️ About / data sources"]
 )
 
 with tab_explain:
@@ -504,6 +505,10 @@ with tab_model:
     show_figure(show_nearest_per_layer(nearest, REPO_ROOT))
     st.caption("The most similar Pokémon image at each layer. In the first layers all Pokémon look almost equally "
                "similar to the model (faded: 'all Pokémon look alike here'), so the 'most similar' one is close to chance.")
+
+
+with tab_global:
+    render_global_attribution(model, processor, bank, gallery, REPO_ROOT)
 
 
 with tab_about:
